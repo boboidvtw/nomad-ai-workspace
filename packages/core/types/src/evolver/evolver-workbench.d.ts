@@ -79,6 +79,23 @@ export type EvolverTargetPaths = {
 };
 export type GeneMutationType = "RULE" | "HOOK" | "SKILL_PATCH" | "HYBRID";
 export type GeneStatus = "PENDING_APPROVAL" | "ACTIVE" | "REVERTED" | "ARCHIVED";
+/**
+ * Only an eval that actually ran may report numbers; everything else stays UNVERIFIED with null counts.
+ */
+export type GeneVerification = {
+    /**
+     * - repo-relative path of an eval that exists, or null
+     */
+    evalScript: string | null;
+    /**
+     * - treated as UNVERIFIED when omitted
+     */
+    status?: "VERIFIED" | "UNVERIFIED" | undefined;
+    passRate: number | null;
+    regressionPassed: number | null;
+    regressionTotal: number | null;
+    tokenDelta: number;
+};
 export type HarnessGene = {
     geneId: string;
     title: string;
@@ -98,13 +115,7 @@ export type HarnessGene = {
         matchRegex: string;
         action: string;
     };
-    verification: {
-        evalScript: string;
-        passRate: number;
-        regressionPassed: number;
-        regressionTotal: number;
-        tokenDelta: number;
-    };
+    verification: GeneVerification;
     telemetry: {
         hitCount: number;
         savedErrors: number;
@@ -149,6 +160,16 @@ export type HarnessComponentForm = "SKILL" | "SCRIPT" | "SUBAGENT" | "HOOK" | "A
  * @typedef {'PENDING_APPROVAL' | 'ACTIVE' | 'REVERTED' | 'ARCHIVED'} GeneStatus
  */
 /**
+ * Only an eval that actually ran may report numbers; everything else stays UNVERIFIED with null counts.
+ * @typedef {Object} GeneVerification
+ * @property {string | null} evalScript - repo-relative path of an eval that exists, or null
+ * @property {'VERIFIED' | 'UNVERIFIED'} [status] - treated as UNVERIFIED when omitted
+ * @property {number | null} passRate
+ * @property {number | null} regressionPassed
+ * @property {number | null} regressionTotal
+ * @property {number} tokenDelta
+ */
+/**
  * @typedef {Object} HarnessGene
  * @property {string} geneId
  * @property {string} title
@@ -161,7 +182,7 @@ export type HarnessComponentForm = "SKILL" | "SCRIPT" | "SUBAGENT" | "HOOK" | "A
  * @property {string} ruleDirective
  * @property {GeneScope} [scope] - where the Claude rule lives; derived from domain when omitted
  * @property {{ targetTool: string, matchRegex: string, action: string }} hookGuard
- * @property {{ evalScript: string, passRate: number, regressionPassed: number, regressionTotal: number, tokenDelta: number }} verification
+ * @property {GeneVerification} verification
  * @property {{ hitCount: number, savedErrors: number, distilledToWeights: boolean }} telemetry
  * @property {{ experienceDbYaml: string, claudeConfigPatch: string, geminiConfigPatch: string }} [compiledTargets]
  */
