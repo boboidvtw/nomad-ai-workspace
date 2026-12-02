@@ -61,6 +61,10 @@ export type EvolverTargetPaths = {
      */
     claudeHooksFile: string;
     /**
+     * - e.g. ~/.claude/settings.json (read to detect an installed guard hook)
+     */
+    claudeSettingsFile: string;
+    /**
      * - e.g. ~/Developer/claudecode_project/claude-config
      */
     claudeRepoDir?: string | undefined;
@@ -233,6 +237,7 @@ export const HARNESS2_COST_CONSTITUTION: string;
  * @property {string} experienceDbGenesDir - e.g. ~/.gemini/memory/experience-db/genes/evolver
  * @property {string} claudeRulesFile - e.g. ~/.claude/rules/common/evolver-genes.md
  * @property {string} claudeHooksFile - e.g. ~/.claude/hooks/evolver-guard-rules.json
+ * @property {string} claudeSettingsFile - e.g. ~/.claude/settings.json (read to detect an installed guard hook)
  * @property {string} [claudeRepoDir] - e.g. ~/Developer/claudecode_project/claude-config
  * @property {string} geminiDynamicRulesFile - e.g. ~/.gemini/memory/coding/dynamic_rules.md
  */
@@ -245,15 +250,38 @@ export const HARNESS2_COST_CONSTITUTION: string;
 export function resolveEvolverPaths(customPaths?: Partial<EvolverTargetPaths>, homeDir?: string): EvolverTargetPaths;
 /**
  * Pure compiler that transforms a HarnessGene into the 3-repo target payloads.
+ * The Claude patch only mentions the PreToolUse guard when a Claude hook actually enforces it,
+ * so the always-on rules never claim protection that does not exist.
  * @param {HarnessGene} gene
+ * @param {{ claudeGuardHookActive?: boolean }} [options]
  * @returns {import('../result').UnitResult<{ experienceDbYaml: string, experienceDbJson: Record<string, any>, claudeConfigPatch: string, geminiConfigPatch: string }>}
  */
-export function compileGeneToThreeRepos(gene: HarnessGene): import("../result").UnitResult<{
+export function compileGeneToThreeRepos(gene: HarnessGene, options?: {
+    claudeGuardHookActive?: boolean;
+}): import("../result").UnitResult<{
     experienceDbYaml: string;
     experienceDbJson: Record<string, any>;
     claudeConfigPatch: string;
     geminiConfigPatch: string;
 }>;
+/**
+ * Whether a Claude Code hook in settings.json consumes evolver-guard-rules.json.
+ * Missing or unreadable settings count as "no hook".
+ * @param {string} settingsFile
+ * @returns {boolean}
+ */
+export function hasClaudeGuardHook(settingsFile: string): boolean;
+/**
+ * Renders ~/.claude/rules/common/evolver-genes.md. It holds only the active genes:
+ * the Harness² cost hierarchy is intentionally left out on the Claude side
+ * (agent-prompts docs/out-of-scope/evolver-cost-hierarchy-in-claude.md).
+ * @param {HarnessGene[]} activeGenes
+ * @param {{ claudeGuardHookActive?: boolean }} [options]
+ * @returns {string}
+ */
+export function renderClaudeRulesMarkdown(activeGenes: HarnessGene[], options?: {
+    claudeGuardHookActive?: boolean;
+}): string;
 /**
  * Synchronizes all genes to the 3 physical repositories on disk:
  * 1. antigravity-experience-db (`genes/evolver/<geneId>.yaml` + `.json`)
