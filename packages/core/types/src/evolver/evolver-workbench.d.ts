@@ -61,6 +61,14 @@ export type EvolverTargetPaths = {
      */
     claudeHooksFile: string;
     /**
+     * - e.g. ~/.claude/settings.json (read to detect an installed guard hook)
+     */
+    claudeSettingsFile: string;
+    /**
+     * - e.g. ~/.claude/reference/evolver (on-demand domain genes)
+     */
+    claudeReferenceDir: string;
+    /**
      * - e.g. ~/Developer/claudecode_project/claude-config
      */
     claudeRepoDir?: string | undefined;
@@ -81,6 +89,10 @@ export type HarnessGene = {
     mutationType: GeneMutationType;
     status: GeneStatus;
     ruleDirective: string;
+    /**
+     * - where the Claude rule lives; derived from domain when omitted
+     */
+    scope?: GeneScope | undefined;
     hookGuard: {
         targetTool: string;
         matchRegex: string;
@@ -128,6 +140,7 @@ export type SurgicalPatchItem = {
         };
     };
 };
+export type GeneScope = "always" | "on_demand";
 export type HarnessComponentForm = "SKILL" | "SCRIPT" | "SUBAGENT" | "HOOK" | "ALWAYS_ON_RULE";
 /**
  * @typedef {'RULE' | 'HOOK' | 'SKILL_PATCH' | 'HYBRID'} GeneMutationType
@@ -146,6 +159,7 @@ export type HarnessComponentForm = "SKILL" | "SCRIPT" | "SUBAGENT" | "HOOK" | "A
  * @property {GeneMutationType} mutationType
  * @property {GeneStatus} status
  * @property {string} ruleDirective
+ * @property {GeneScope} [scope] - where the Claude rule lives; derived from domain when omitted
  * @property {{ targetTool: string, matchRegex: string, action: string }} hookGuard
  * @property {{ evalScript: string, passRate: number, regressionPassed: number, regressionTotal: number, tokenDelta: number }} verification
  * @property {{ hitCount: number, savedErrors: number, distilledToWeights: boolean }} telemetry
@@ -233,6 +247,8 @@ export const HARNESS2_COST_CONSTITUTION: string;
  * @property {string} experienceDbGenesDir - e.g. ~/.gemini/memory/experience-db/genes/evolver
  * @property {string} claudeRulesFile - e.g. ~/.claude/rules/common/evolver-genes.md
  * @property {string} claudeHooksFile - e.g. ~/.claude/hooks/evolver-guard-rules.json
+ * @property {string} claudeSettingsFile - e.g. ~/.claude/settings.json (read to detect an installed guard hook)
+ * @property {string} claudeReferenceDir - e.g. ~/.claude/reference/evolver (on-demand domain genes)
  * @property {string} [claudeRepoDir] - e.g. ~/Developer/claudecode_project/claude-config
  * @property {string} geminiDynamicRulesFile - e.g. ~/.gemini/memory/coding/dynamic_rules.md
  */
@@ -245,15 +261,65 @@ export const HARNESS2_COST_CONSTITUTION: string;
 export function resolveEvolverPaths(customPaths?: Partial<EvolverTargetPaths>, homeDir?: string): EvolverTargetPaths;
 /**
  * Pure compiler that transforms a HarnessGene into the 3-repo target payloads.
+ * The Claude patch only mentions the PreToolUse guard when a Claude hook actually enforces it,
+ * so the always-on rules never claim protection that does not exist.
  * @param {HarnessGene} gene
+ * @param {{ claudeGuardHookActive?: boolean }} [options]
  * @returns {import('../result').UnitResult<{ experienceDbYaml: string, experienceDbJson: Record<string, any>, claudeConfigPatch: string, geminiConfigPatch: string }>}
  */
-export function compileGeneToThreeRepos(gene: HarnessGene): import("../result").UnitResult<{
+export function compileGeneToThreeRepos(gene: HarnessGene, options?: {
+    claudeGuardHookActive?: boolean;
+}): import("../result").UnitResult<{
     experienceDbYaml: string;
     experienceDbJson: Record<string, any>;
     claudeConfigPatch: string;
     geminiConfigPatch: string;
 }>;
+/**
+ * Whether a Claude Code hook in settings.json consumes evolver-guard-rules.json.
+ * Missing or unreadable settings count as "no hook".
+ * @param {string} settingsFile
+ * @returns {boolean}
+ */
+export function hasClaudeGuardHook(settingsFile: string): boolean;
+/**
+ * Where a gene's Claude rule lives: an explicit `scope` wins; otherwise general and
+ * shell-governance genes stay always-on and every other domain is read on demand.
+ * @param {Partial<HarnessGene>} gene
+ * @returns {GeneScope}
+ */
+export function resolveGeneScope(gene: Partial<HarnessGene>): GeneScope;
+/**
+ * Renders the Claude rules split by scope. `rulesMd` is the always-on
+ * ~/.claude/rules/common/evolver-genes.md: always-scope genes plus a one-line index per
+ * on-demand domain. `domainFiles` go to ~/.claude/reference/evolver/<domain>.md.
+ * The Harness² cost hierarchy is intentionally never emitted on the Claude side
+ * (agent-prompts docs/out-of-scope/evolver-cost-hierarchy-in-claude.md).
+ * @param {HarnessGene[]} activeGenes
+ * @param {{ claudeGuardHookActive?: boolean, referenceDirLabel?: string }} [options]
+ * @returns {{ rulesMd: string, domainFiles: { domain: string, fileName: string, content: string }[] }}
+ */
+export function renderClaudeRulesBundle(activeGenes: HarnessGene[], options?: {
+    claudeGuardHookActive?: boolean;
+    referenceDirLabel?: string;
+}): {
+    rulesMd: string;
+    domainFiles: {
+        domain: string;
+        fileName: string;
+        content: string;
+    }[];
+};
+/**
+ * Renders only the always-on ~/.claude/rules/common/evolver-genes.md.
+ * @param {HarnessGene[]} activeGenes
+ * @param {{ claudeGuardHookActive?: boolean, referenceDirLabel?: string }} [options]
+ * @returns {string}
+ */
+export function renderClaudeRulesMarkdown(activeGenes: HarnessGene[], options?: {
+    claudeGuardHookActive?: boolean;
+    referenceDirLabel?: string;
+}): string;
 /**
  * Synchronizes all genes to the 3 physical repositories on disk:
  * 1. antigravity-experience-db (`genes/evolver/<geneId>.yaml` + `.json`)
