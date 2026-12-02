@@ -132,3 +132,31 @@ test('seeds: verification never claims a pass rate that no eval produced', () =>
     assert.doesNotMatch(gene.compiledTargets.experienceDbYaml, /pass_rate: 1/);
   }
 });
+
+test('synthesized candidates: no passRate input means UNVERIFIED, not a 100% pass', () => {
+  const wb = new EvolverWorkbench();
+  const res = wb.synthesizeCandidateGene({
+    domain: 'runtime-safety',
+    triggerSymptom: 'Process exits before flushing logs',
+    ruleDirective: 'Await the log flush before calling process.exit.',
+  });
+  assert.strictEqual(res.success, true);
+  const v = res.data.gene.verification;
+  assert.strictEqual(v.status, 'UNVERIFIED');
+  assert.strictEqual(v.evalScript, null);
+  assert.strictEqual(v.passRate, null);
+  assert.strictEqual(v.regressionPassed, null);
+  assert.strictEqual(v.regressionTotal, null);
+  assert.strictEqual(res.data.sandboxVerification.passRate, null);
+  assert.strictEqual(res.data.gene.compiledTargets.experienceDbJson.verification.pass_rate, null);
+});
+
+test('synthesized candidates: a reported passRate below 1.0 is still rejected', () => {
+  const wb = new EvolverWorkbench();
+  const res = wb.synthesizeCandidateGene({
+    triggerSymptom: 'Flaky selector',
+    ruleDirective: 'Wait for the element to be visible before clicking.',
+    passRate: 0.9,
+  });
+  assert.strictEqual(res.success, false);
+});

@@ -362,7 +362,7 @@ export function syncGenesToThreeRepos(genes: HarnessGene[], customPaths?: Partia
  * plus optional Harness² open-world contrastive candidate selection when unit tests are absent.
  * @param {Partial<HarnessGene>} gene
  * @param {{ maxTokenDelta?: number, contrastiveCandidates?: ContrastiveCandidate[], selectionOptions?: { additionalContext?: string } }} [options]
- * @returns {import('../result').UnitResult<{ passed: boolean, tokenDelta: number, passRate: number, contrastiveSelection?: ContrastiveSelectionResult }>}
+ * @returns {import('../result').UnitResult<{ passed: boolean, tokenDelta: number, passRate: number | null, contrastiveSelection?: ContrastiveSelectionResult }>}
  */
 export function verifyGeneInShadowSandbox(gene: Partial<HarnessGene>, options?: {
     maxTokenDelta?: number;
@@ -373,7 +373,7 @@ export function verifyGeneInShadowSandbox(gene: Partial<HarnessGene>, options?: 
 }): import("../result").UnitResult<{
     passed: boolean;
     tokenDelta: number;
-    passRate: number;
+    passRate: number | null;
     contrastiveSelection?: ContrastiveSelectionResult;
 }>;
 /**
@@ -562,7 +562,7 @@ export class EvolverWorkbench {
      * @param {GeneMutationType} [input.mutationType]
      * @param {string} [input.targetTool]
      * @param {string} [input.matchRegex]
-     * @param {number} [input.passRate]
+     * @param {number} [input.passRate] - pass rate from an eval the caller ran; omit when none ran
      */
     synthesizeCandidateGene(input: {
         geneId?: string | undefined;
@@ -579,7 +579,7 @@ export class EvolverWorkbench {
         sandboxVerification: {
             passed: boolean;
             tokenDelta: number;
-            passRate: number;
+            passRate: number | null;
             contrastiveSelection?: ContrastiveSelectionResult;
         };
         filesystemSync: {

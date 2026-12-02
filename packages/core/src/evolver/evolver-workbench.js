@@ -1347,7 +1347,7 @@ function distillDomainExperience(entry, options = {}) {
  * plus optional Harness² open-world contrastive candidate selection when unit tests are absent.
  * @param {Partial<HarnessGene>} gene
  * @param {{ maxTokenDelta?: number, contrastiveCandidates?: ContrastiveCandidate[], selectionOptions?: { additionalContext?: string } }} [options]
- * @returns {import('../result').UnitResult<{ passed: boolean, tokenDelta: number, passRate: number, contrastiveSelection?: ContrastiveSelectionResult }>}
+ * @returns {import('../result').UnitResult<{ passed: boolean, tokenDelta: number, passRate: number | null, contrastiveSelection?: ContrastiveSelectionResult }>}
  */
 function verifyGeneInShadowSandbox(gene, options = {}) {
   if (!gene || typeof gene !== 'object' || !gene.geneId || !gene.ruleDirective) {
@@ -1362,10 +1362,11 @@ function verifyGeneInShadowSandbox(gene, options = {}) {
     typeof gene.verification?.tokenDelta === 'number'
       ? gene.verification.tokenDelta
       : estimateTokens(gene.ruleDirective);
+  // A missing passRate means "not measured": it does not fail the gate, and it is reported as null.
   const passRate =
-    typeof gene.verification?.passRate === 'number' ? gene.verification.passRate : 1.0;
+    typeof gene.verification?.passRate === 'number' ? gene.verification.passRate : null;
 
-  if (passRate < 1.0) {
+  if (passRate !== null && passRate < 1.0) {
     return err(
       ErrorCodes.EVOLVER_SANDBOX_GATE_FAILED_003,
       `Shadow sandbox regression passRate (${passRate}) is below required 1.0 threshold`,
@@ -1873,7 +1874,7 @@ class EvolverWorkbench {
    * @param {GeneMutationType} [input.mutationType]
    * @param {string} [input.targetTool]
    * @param {string} [input.matchRegex]
-   * @param {number} [input.passRate]
+   * @param {number} [input.passRate] - pass rate from an eval the caller ran; omit when none ran
    */
   synthesizeCandidateGene(input) {
     if (!input || typeof input !== 'object' || !input.triggerSymptom || !input.ruleDirective) {
@@ -1908,11 +1909,13 @@ class EvolverWorkbench {
         matchRegex: input.matchRegex || '.*',
         action: 'WARN_AND_INJECT_HINT',
       },
+      // No eval runs here: a caller-reported passRate is kept for the gate, but nothing is VERIFIED.
       verification: {
-        evalScript: `evals/test_${geneId.toLowerCase()}.js`,
-        passRate: typeof input.passRate === 'number' ? input.passRate : 1.0,
-        regressionPassed: 74,
-        regressionTotal: 74,
+        status: 'UNVERIFIED',
+        evalScript: null,
+        passRate: typeof input.passRate === 'number' ? input.passRate : null,
+        regressionPassed: null,
+        regressionTotal: null,
         tokenDelta,
       },
       telemetry: {
