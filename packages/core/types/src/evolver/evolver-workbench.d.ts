@@ -65,6 +65,10 @@ export type EvolverTargetPaths = {
      */
     claudeSettingsFile: string;
     /**
+     * - e.g. ~/.claude/reference/evolver (on-demand domain genes)
+     */
+    claudeReferenceDir: string;
+    /**
      * - e.g. ~/Developer/claudecode_project/claude-config
      */
     claudeRepoDir?: string | undefined;
@@ -85,6 +89,10 @@ export type HarnessGene = {
     mutationType: GeneMutationType;
     status: GeneStatus;
     ruleDirective: string;
+    /**
+     * - where the Claude rule lives; derived from domain when omitted
+     */
+    scope?: GeneScope | undefined;
     hookGuard: {
         targetTool: string;
         matchRegex: string;
@@ -132,6 +140,7 @@ export type SurgicalPatchItem = {
         };
     };
 };
+export type GeneScope = "always" | "on_demand";
 export type HarnessComponentForm = "SKILL" | "SCRIPT" | "SUBAGENT" | "HOOK" | "ALWAYS_ON_RULE";
 /**
  * @typedef {'RULE' | 'HOOK' | 'SKILL_PATCH' | 'HYBRID'} GeneMutationType
@@ -150,6 +159,7 @@ export type HarnessComponentForm = "SKILL" | "SCRIPT" | "SUBAGENT" | "HOOK" | "A
  * @property {GeneMutationType} mutationType
  * @property {GeneStatus} status
  * @property {string} ruleDirective
+ * @property {GeneScope} [scope] - where the Claude rule lives; derived from domain when omitted
  * @property {{ targetTool: string, matchRegex: string, action: string }} hookGuard
  * @property {{ evalScript: string, passRate: number, regressionPassed: number, regressionTotal: number, tokenDelta: number }} verification
  * @property {{ hitCount: number, savedErrors: number, distilledToWeights: boolean }} telemetry
@@ -238,6 +248,7 @@ export const HARNESS2_COST_CONSTITUTION: string;
  * @property {string} claudeRulesFile - e.g. ~/.claude/rules/common/evolver-genes.md
  * @property {string} claudeHooksFile - e.g. ~/.claude/hooks/evolver-guard-rules.json
  * @property {string} claudeSettingsFile - e.g. ~/.claude/settings.json (read to detect an installed guard hook)
+ * @property {string} claudeReferenceDir - e.g. ~/.claude/reference/evolver (on-demand domain genes)
  * @property {string} [claudeRepoDir] - e.g. ~/Developer/claudecode_project/claude-config
  * @property {string} geminiDynamicRulesFile - e.g. ~/.gemini/memory/coding/dynamic_rules.md
  */
@@ -272,15 +283,42 @@ export function compileGeneToThreeRepos(gene: HarnessGene, options?: {
  */
 export function hasClaudeGuardHook(settingsFile: string): boolean;
 /**
- * Renders ~/.claude/rules/common/evolver-genes.md. It holds only the active genes:
- * the Harness² cost hierarchy is intentionally left out on the Claude side
+ * Where a gene's Claude rule lives: an explicit `scope` wins; otherwise general and
+ * shell-governance genes stay always-on and every other domain is read on demand.
+ * @param {Partial<HarnessGene>} gene
+ * @returns {GeneScope}
+ */
+export function resolveGeneScope(gene: Partial<HarnessGene>): GeneScope;
+/**
+ * Renders the Claude rules split by scope. `rulesMd` is the always-on
+ * ~/.claude/rules/common/evolver-genes.md: always-scope genes plus a one-line index per
+ * on-demand domain. `domainFiles` go to ~/.claude/reference/evolver/<domain>.md.
+ * The Harness² cost hierarchy is intentionally never emitted on the Claude side
  * (agent-prompts docs/out-of-scope/evolver-cost-hierarchy-in-claude.md).
  * @param {HarnessGene[]} activeGenes
- * @param {{ claudeGuardHookActive?: boolean }} [options]
+ * @param {{ claudeGuardHookActive?: boolean, referenceDirLabel?: string }} [options]
+ * @returns {{ rulesMd: string, domainFiles: { domain: string, fileName: string, content: string }[] }}
+ */
+export function renderClaudeRulesBundle(activeGenes: HarnessGene[], options?: {
+    claudeGuardHookActive?: boolean;
+    referenceDirLabel?: string;
+}): {
+    rulesMd: string;
+    domainFiles: {
+        domain: string;
+        fileName: string;
+        content: string;
+    }[];
+};
+/**
+ * Renders only the always-on ~/.claude/rules/common/evolver-genes.md.
+ * @param {HarnessGene[]} activeGenes
+ * @param {{ claudeGuardHookActive?: boolean, referenceDirLabel?: string }} [options]
  * @returns {string}
  */
 export function renderClaudeRulesMarkdown(activeGenes: HarnessGene[], options?: {
     claudeGuardHookActive?: boolean;
+    referenceDirLabel?: string;
 }): string;
 /**
  * Synchronizes all genes to the 3 physical repositories on disk:
