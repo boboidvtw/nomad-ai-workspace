@@ -1383,19 +1383,21 @@ function createDefaultGenes() {
     },
     {
       geneId: 'GEN_UI_PLAYWRIGHT_LABEL_001',
-      title: 'Playwright Label 包裹 Checkbox 防雙重反轉協定',
+      // 2026-12-02 改寫：原規則「label 包住時 check() 會雙重反轉、改用 el.checked = true」經
+      // Playwright 1.60.0 + Chrome 158 實測不成立，且其建議會跳過 DOM 事件，見 evolver-playwright-gene.test.js。
+      title: 'Playwright Checkbox 勾選不繞過事件協定',
       domain: 'browser-testing',
       sourceEngine: 'claude-code',
       createdAt: '2026-10-14T18:20:00+08:00',
       triggerSymptom:
-        '當 <input type="checkbox"> 被 <label> 包裹時，直接呼叫 page.check() 會觸發兩次點擊導致狀態反轉回 unchecked',
+        'Checkbox（含被 <label> 包裹者）畫面上已勾選，但框架狀態或送出的表單資料仍是未勾：用 el.checked = true 直接改 DOM，沒有觸發 click/input/change 事件',
       mutationType: 'HYBRID',
       status: 'ACTIVE',
       ruleDirective:
-        '當 Checkbox 被 <label> 包裹時，禁止呼叫 page.check()，一律改用 page.evaluate(el => el.checked = true) 直接設定 DOM 狀態。',
+        '勾選 Checkbox（含被 <label> 包裹者）一律用 locator.check() 或 page.getByLabel(...).check()，再用 expect(...).toBeChecked() 斷言；禁止用 evaluate 直接設定 el.checked = true，它不觸發 click/input/change，框架狀態不會更新。check() 失敗時先查頁面自己的 click handler，不要繞過事件。',
       hookGuard: {
         targetTool: 'mcp_playwright_*|run_command',
-        matchRegex: 'page\\.check\\(',
+        matchRegex: '\\.checked\\s*=\\s*true',
         action: 'WARN_AND_INJECT_HINT',
       },
       verification: {
