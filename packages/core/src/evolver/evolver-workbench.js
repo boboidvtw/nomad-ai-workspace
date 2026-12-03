@@ -26,6 +26,17 @@ const { estimateTokens } = require('../pipeline/headroom');
  */
 
 /**
+ * Only an eval that actually ran may report numbers; everything else stays UNVERIFIED with null counts.
+ * @typedef {Object} GeneVerification
+ * @property {string | null} evalScript - repo-relative path of an eval that exists, or null
+ * @property {'VERIFIED' | 'UNVERIFIED'} [status] - treated as UNVERIFIED when omitted
+ * @property {number | null} passRate
+ * @property {number | null} regressionPassed
+ * @property {number | null} regressionTotal
+ * @property {number} tokenDelta
+ */
+
+/**
  * @typedef {Object} HarnessGene
  * @property {string} geneId
  * @property {string} title
@@ -38,7 +49,7 @@ const { estimateTokens } = require('../pipeline/headroom');
  * @property {string} ruleDirective
  * @property {GeneScope} [scope] - where the Claude rule lives; derived from domain when omitted
  * @property {{ targetTool: string, matchRegex: string, action: string }} hookGuard
- * @property {{ evalScript: string, passRate: number, regressionPassed: number, regressionTotal: number, tokenDelta: number }} verification
+ * @property {GeneVerification} verification
  * @property {{ hitCount: number, savedErrors: number, distilledToWeights: boolean }} telemetry
  * @property {{ experienceDbYaml: string, claudeConfigPatch: string, geminiConfigPatch: string }} [compiledTargets]
  */
@@ -259,7 +270,9 @@ function compileGeneToThreeRepos(gene, options = {}) {
   const hookAction = gene.hookGuard?.action || 'WARN_AND_INJECT_HINT';
   const status = gene.status || 'PENDING_APPROVAL';
   const tokenDelta = gene.verification?.tokenDelta ?? estimateTokens(gene.ruleDirective);
-  const passRate = gene.verification?.passRate ?? 1.0;
+  const passRate = gene.verification?.passRate ?? null;
+  const evalScript = gene.verification?.evalScript ?? null;
+  const verificationStatus = gene.verification?.status === 'VERIFIED' ? 'VERIFIED' : 'UNVERIFIED';
 
   const experienceDbYaml = [
     `gene_id: ${gene.geneId}`,
@@ -278,7 +291,8 @@ function compileGeneToThreeRepos(gene, options = {}) {
     `  match_regex: "${String(hookRegex).replace(/"/g, '\\"')}"`,
     `  action: "${hookAction}"`,
     `verification:`,
-    `  eval_script: "${gene.verification?.evalScript || 'evals/test_gene_gate.js'}"`,
+    `  status: "${verificationStatus}"`,
+    `  eval_script: ${evalScript === null ? 'null' : `"${evalScript}"`}`,
     `  pass_rate: ${passRate}`,
     `  token_delta: ${tokenDelta}`,
   ].join('\n');
@@ -302,10 +316,11 @@ function compileGeneToThreeRepos(gene, options = {}) {
       action: hookAction,
     },
     verification: {
-      eval_script: gene.verification?.evalScript || 'evals/test_gene_gate.js',
+      status: verificationStatus,
+      eval_script: evalScript,
       pass_rate: passRate,
-      regression_passed: gene.verification?.regressionPassed ?? 74,
-      regression_total: gene.verification?.regressionTotal ?? 74,
+      regression_passed: gene.verification?.regressionPassed ?? null,
+      regression_total: gene.verification?.regressionTotal ?? null,
       token_delta: tokenDelta,
     },
     telemetry: {
@@ -314,7 +329,7 @@ function compileGeneToThreeRepos(gene, options = {}) {
       distilled_to_weights: Boolean(gene.telemetry?.distilledToWeights),
     },
     gdi_scores: {
-      total: Math.round(passRate * 95),
+      total: passRate === null ? null : Math.round(passRate * 95),
     },
     capabilities: [
       {
@@ -493,6 +508,77 @@ function writeClaudeDomainFiles(dir, domainFiles) {
   });
 }
 
+const GEMINI_GENE_MARKER = /^<!-- \[MacStudio-gemini-config\] Auto-Compiled Gene: (\S+) -->$/;
+const GEMINI_EMPTY_LINE = '- (尚無啟用中的基因)';
+const GEMINI_DEFAULT_PREAMBLE = [
+  '## 🧬 Nomad Evolver 自動演化防錯基因 (Active Harness Genes)',
+  '',
+  '> 以下基因由 **Nomad Evolver Studio** 編譯注入（驗證狀態見 experience-db 各 gene 的 verification 欄位）：',
+];
+
+/**
+ * Splits the inner lines of an existing Evolver block into the preamble (everything before the
+ * first gene marker, written by any tool) and per-gene extra lines (indented notes after a gene's
+ * bullet, e.g. knowledge_injection.py's Auto-Trigger Route).
+ * @param {string} existing
+ * @returns {{ preamble: string[] | null, extrasByGene: Map<string, string[]> }}
+ */
+function parseGeminiEvolverBlock(existing) {
+  const startIdx = existing.indexOf(EVOLVER_BLOCK_START);
+  const endIdx = existing.indexOf(EVOLVER_BLOCK_END);
+  /** @type {Map<string, string[]>} */
+  const extrasByGene = new Map();
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    return { preamble: null, extrasByGene };
+  }
+  const inner = existing.slice(startIdx + EVOLVER_BLOCK_START.length, endIdx).split('\n');
+  /** @type {string[]} */
+  const preamble = [];
+  /** @type {string | null} */
+  let currentGene = null;
+  let bulletSeen = false;
+  for (const line of inner) {
+    const marker = line.match(GEMINI_GENE_MARKER);
+    if (marker) {
+      currentGene = marker[1];
+      bulletSeen = false;
+      extrasByGene.set(currentGene, []);
+    } else if (currentGene === null) {
+      if (line !== GEMINI_EMPTY_LINE) preamble.push(line);
+    } else if (!bulletSeen) {
+      bulletSeen = true;
+    } else if (/^\s+\S/.test(line)) {
+      extrasByGene.get(currentGene)?.push(line);
+    }
+  }
+  while (preamble.length && preamble[0].trim() === '') preamble.shift();
+  while (preamble.length && preamble[preamble.length - 1].trim() === '') preamble.pop();
+  return { preamble, extrasByGene };
+}
+
+/**
+ * Rebuilds only the gene entries of the Evolver block in dynamic_rules.md. The preamble and
+ * per-gene notes from other writers are kept, so a sync never deletes content it does not own.
+ * @param {string} existing - current dynamic_rules.md content ('' when absent)
+ * @param {HarnessGene[]} activeGenes
+ * @returns {string}
+ */
+function renderGeminiEvolverBlock(existing, activeGenes) {
+  const { preamble, extrasByGene } = parseGeminiEvolverBlock(existing);
+  const lines = [EVOLVER_BLOCK_START, ...(preamble ?? GEMINI_DEFAULT_PREAMBLE), ''];
+  const sorted = [...activeGenes].sort((a, b) => a.geneId.localeCompare(b.geneId));
+  let written = 0;
+  for (const gene of sorted) {
+    const compiled = compileGeneToThreeRepos(gene);
+    if (!compiled.success) continue;
+    lines.push(compiled.data.geminiConfigPatch, ...(extrasByGene.get(gene.geneId) ?? []));
+    written += 1;
+  }
+  if (written === 0) lines.push(GEMINI_EMPTY_LINE);
+  lines.push(EVOLVER_BLOCK_END);
+  return lines.join('\n');
+}
+
 /**
  * Synchronizes all genes to the 3 physical repositories on disk:
  * 1. antigravity-experience-db (`genes/evolver/<geneId>.yaml` + `.json`)
@@ -600,26 +686,7 @@ function syncGenesToThreeRepos(genes, customPaths = {}) {
       ].join('\n');
     }
 
-    const evolverSectionLines = [
-      EVOLVER_BLOCK_START,
-      '## 🧬 Nomad Evolver 自動演化防錯基因 (Active Harness Genes)',
-      '',
-      '> 以下基因由 **Nomad Evolver Studio** 經 Shadow Sandbox 100% 迴歸測試與 Token 預算閘門驗證後自動編譯注入：',
-      '',
-    ];
-
-    if (activeGenes.length === 0) {
-      evolverSectionLines.push('- (尚無啟用中的基因)');
-    } else {
-      for (const gene of activeGenes) {
-        const compiled = compileGeneToThreeRepos(gene);
-        if (compiled.success) {
-          evolverSectionLines.push(compiled.data.geminiConfigPatch);
-        }
-      }
-    }
-    evolverSectionLines.push(EVOLVER_BLOCK_END);
-    const evolverBlock = evolverSectionLines.join('\n');
+    const evolverBlock = renderGeminiEvolverBlock(existingGeminiRules, activeGenes);
 
     let updatedGeminiContent;
     const startIdx = existingGeminiRules.indexOf(EVOLVER_BLOCK_START);
@@ -1280,7 +1347,7 @@ function distillDomainExperience(entry, options = {}) {
  * plus optional Harness² open-world contrastive candidate selection when unit tests are absent.
  * @param {Partial<HarnessGene>} gene
  * @param {{ maxTokenDelta?: number, contrastiveCandidates?: ContrastiveCandidate[], selectionOptions?: { additionalContext?: string } }} [options]
- * @returns {import('../result').UnitResult<{ passed: boolean, tokenDelta: number, passRate: number, contrastiveSelection?: ContrastiveSelectionResult }>}
+ * @returns {import('../result').UnitResult<{ passed: boolean, tokenDelta: number, passRate: number | null, contrastiveSelection?: ContrastiveSelectionResult }>}
  */
 function verifyGeneInShadowSandbox(gene, options = {}) {
   if (!gene || typeof gene !== 'object' || !gene.geneId || !gene.ruleDirective) {
@@ -1295,10 +1362,11 @@ function verifyGeneInShadowSandbox(gene, options = {}) {
     typeof gene.verification?.tokenDelta === 'number'
       ? gene.verification.tokenDelta
       : estimateTokens(gene.ruleDirective);
+  // A missing passRate means "not measured": it does not fail the gate, and it is reported as null.
   const passRate =
-    typeof gene.verification?.passRate === 'number' ? gene.verification.passRate : 1.0;
+    typeof gene.verification?.passRate === 'number' ? gene.verification.passRate : null;
 
-  if (passRate < 1.0) {
+  if (passRate !== null && passRate < 1.0) {
     return err(
       ErrorCodes.EVOLVER_SANDBOX_GATE_FAILED_003,
       `Shadow sandbox regression passRate (${passRate}) is below required 1.0 threshold`,
@@ -1349,6 +1417,8 @@ function verifyGeneInShadowSandbox(gene, options = {}) {
  * @returns {HarnessGene[]}
  */
 function createDefaultGenes() {
+  // Seed verification stays UNVERIFIED: none of these numbers came from a recorded eval run
+  // (three eval scripts never existed in the repo). Only a real run may fill them in.
   /** @type {HarnessGene[]} */
   const rawGenes = [
     {
@@ -1369,10 +1439,11 @@ function createDefaultGenes() {
         action: 'WARN_AND_INJECT_HINT',
       },
       verification: {
-        evalScript: 'evals/test_lexical_injector_contract.js',
-        passRate: 1.0,
-        regressionPassed: 74,
-        regressionTotal: 74,
+        status: 'UNVERIFIED',
+        evalScript: null,
+        passRate: null,
+        regressionPassed: null,
+        regressionTotal: null,
         tokenDelta: 38,
       },
       telemetry: {
@@ -1401,10 +1472,11 @@ function createDefaultGenes() {
         action: 'WARN_AND_INJECT_HINT',
       },
       verification: {
-        evalScript: 'evals/test_playwright_label_check.js',
-        passRate: 1.0,
-        regressionPassed: 74,
-        regressionTotal: 74,
+        status: 'UNVERIFIED',
+        evalScript: null,
+        passRate: null,
+        regressionPassed: null,
+        regressionTotal: null,
         tokenDelta: 34,
       },
       telemetry: {
@@ -1431,10 +1503,11 @@ function createDefaultGenes() {
         action: 'BLOCK_AND_SUGGEST_FIX',
       },
       verification: {
+        status: 'UNVERIFIED',
         evalScript: 'packages/desktop/src/__tests__/layout-engine.test.js',
-        passRate: 1.0,
-        regressionPassed: 74,
-        regressionTotal: 74,
+        passRate: null,
+        regressionPassed: null,
+        regressionTotal: null,
         tokenDelta: 36,
       },
       telemetry: {
@@ -1461,10 +1534,11 @@ function createDefaultGenes() {
         action: 'WARN_AND_INJECT_HINT',
       },
       verification: {
-        evalScript: 'evals/test_shell_split_guard.js',
-        passRate: 1.0,
-        regressionPassed: 74,
-        regressionTotal: 74,
+        status: 'UNVERIFIED',
+        evalScript: null,
+        passRate: null,
+        regressionPassed: null,
+        regressionTotal: null,
         tokenDelta: 32,
       },
       telemetry: {
@@ -1621,10 +1695,11 @@ function loadAndMergeGenesFromDisk(experienceDbGenesDir, seedGenes) {
               action: raw.hook_guard?.action || 'WARN_AND_INJECT_HINT',
             },
             verification: {
-              evalScript: raw.verification?.eval_script || 'evals/test_gene_gate.js',
-              passRate: raw.verification?.pass_rate ?? 1.0,
-              regressionPassed: raw.verification?.regression_passed ?? 74,
-              regressionTotal: raw.verification?.regression_total ?? 74,
+              ...(raw.verification?.status === 'VERIFIED' ? { status: 'VERIFIED' } : {}),
+              evalScript: raw.verification?.eval_script ?? null,
+              passRate: raw.verification?.pass_rate ?? null,
+              regressionPassed: raw.verification?.regression_passed ?? null,
+              regressionTotal: raw.verification?.regression_total ?? null,
               tokenDelta: raw.verification?.token_delta ?? estimateTokens(raw.rule_directive),
             },
             telemetry: {
@@ -1799,7 +1874,7 @@ class EvolverWorkbench {
    * @param {GeneMutationType} [input.mutationType]
    * @param {string} [input.targetTool]
    * @param {string} [input.matchRegex]
-   * @param {number} [input.passRate]
+   * @param {number} [input.passRate] - pass rate from an eval the caller ran; omit when none ran
    */
   synthesizeCandidateGene(input) {
     if (!input || typeof input !== 'object' || !input.triggerSymptom || !input.ruleDirective) {
@@ -1834,11 +1909,13 @@ class EvolverWorkbench {
         matchRegex: input.matchRegex || '.*',
         action: 'WARN_AND_INJECT_HINT',
       },
+      // No eval runs here: a caller-reported passRate is kept for the gate, but nothing is VERIFIED.
       verification: {
-        evalScript: `evals/test_${geneId.toLowerCase()}.js`,
-        passRate: typeof input.passRate === 'number' ? input.passRate : 1.0,
-        regressionPassed: 74,
-        regressionTotal: 74,
+        status: 'UNVERIFIED',
+        evalScript: null,
+        passRate: typeof input.passRate === 'number' ? input.passRate : null,
+        regressionPassed: null,
+        regressionTotal: null,
         tokenDelta,
       },
       telemetry: {
