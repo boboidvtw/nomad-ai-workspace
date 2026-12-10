@@ -443,6 +443,8 @@ Dashboard 的「📅 排程行事曆」分頁用月曆顯示定時排程，日�
 
 排程除了固定間隔，也可以用 `cronExpr` 指定執行時間（5 個欄位：分 時 日 月 週，也可以用 `@hourly`、`@daily`、`@weekly`、`@monthly`、`@yearly`）。有 `cronExpr` 時不看 `intervalMs`；`timeZone` 填 IANA 時區（例如 `Asia/Taipei`），不填就用執行 daemon 那台電腦的時區，行事曆的「預計」也是用同一套規則推算。表達式寫錯、時區不存在，或像 `0 0 31 2 *` 這種永遠不會發生的日期，都會在建立時回 400 並說明原因，不會存成一個永遠不跑的排程。Studio 關著的時候錯過的執行，重開後只會補跑一次，然後等下一個時間點，不會一次補好幾輪。
 
+在 Dashboard 建立時，「新增定時巡檢排程」的執行週期選「自訂時間（cron 表達式）」，就能填 cron 與時區；寫錯會直接顯示伺服器回的原因。也可以用 API：
+
 ```bash
 curl -s -X POST -H "Authorization: Bearer $(cat ~/.nomad/daemon-token)" -H "Content-Type: application/json" \
   -d '{"name":"早晨摘要","cronExpr":"0 9 * * *","timeZone":"Asia/Taipei","taskTemplate":{"title":"整理今天的待辦"}}' \
