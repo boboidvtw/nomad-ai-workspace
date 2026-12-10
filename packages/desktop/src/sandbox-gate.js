@@ -15,10 +15,13 @@ const SANDBOX_TEST_FILES = [
 ];
 const TIMEOUT_MS = 60_000;
 
-/** @param {string} output */
+/**
+ * Spec reporter lines start with "ℹ", TAP reporter lines (Node 22 without a TTY) with "#".
+ * @param {string} output
+ */
 function parseTestSummary(output) {
   const read = (/** @type {string} */ label) => {
-    const m = output.match(new RegExp(`^ℹ ${label} (\\d+)$`, 'm'));
+    const m = output.match(new RegExp(`^(?:ℹ|#) ${label} (\\d+)$`, 'm'));
     return m ? Number(m[1]) : null;
   };
   const total = read('tests');

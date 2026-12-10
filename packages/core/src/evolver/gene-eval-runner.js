@@ -68,13 +68,15 @@ const OUTPUT_TAIL_CHARS = 4000;
  */
 
 /**
- * Reads the counts from the summary node --test prints at the end of a run.
+ * Reads the counts from the summary node --test prints at the end of a run. The spec reporter
+ * prefixes them with "ℹ"; the TAP reporter (the default when stdout is not a TTY on Node 22,
+ * which is what Electron 45 and CI run) prefixes them with "#".
  * @param {string} output
  * @returns {NodeTestSummary | null}
  */
 function parseNodeTestSummary(output) {
   const read = (/** @type {string} */ label) => {
-    const m = String(output || '').match(new RegExp(`^ℹ ${label} (\\d+)$`, 'm'));
+    const m = String(output || '').match(new RegExp(`^(?:ℹ|#) ${label} (\\d+)$`, 'm'));
     return m ? Number(m[1]) : null;
   };
   const total = read('tests');

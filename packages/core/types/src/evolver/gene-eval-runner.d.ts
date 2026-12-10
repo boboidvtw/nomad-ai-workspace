@@ -90,7 +90,9 @@ export const DEFAULT_EVAL_TIMEOUT_MS: 120000;
  * @returns {Promise<EvalExecResult>}
  */
 /**
- * Reads the counts from the summary node --test prints at the end of a run.
+ * Reads the counts from the summary node --test prints at the end of a run. The spec reporter
+ * prefixes them with "ℹ"; the TAP reporter (the default when stdout is not a TTY on Node 22,
+ * which is what Electron 45 and CI run) prefixes them with "#".
  * @param {string} output
  * @returns {NodeTestSummary | null}
  */

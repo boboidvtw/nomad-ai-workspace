@@ -76,6 +76,13 @@ test('gene eval: parseNodeTestSummary reads node --test counts', () => {
     cancelled: 0,
   });
   assert.strictEqual(parseNodeTestSummary('SyntaxError: Unexpected token'), null);
+  // TAP reporter tail (Node 22 default when stdout is not a TTY, e.g. Electron 45 and CI).
+  assert.deepStrictEqual(
+    parseNodeTestSummary(
+      '# tests 3\n# suites 0\n# pass 2\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n',
+    ),
+    { total: 3, pass: 2, fail: 1, skipped: 0, todo: 0, cancelled: 0 },
+  );
 });
 
 test('gene eval: only repo-relative *.test.js paths inside the repo are runnable', () => {
