@@ -469,11 +469,20 @@ ${SEND_CONFIRM_SOURCE}
                     document.querySelector('[data-lexical-editor="true"][contenteditable="true"]');
       if (!input) return { ok: false, error: 'Copilot input not found' };
 
-      const questionCount = () => document.querySelectorAll('[data-testid="chatQuestion"]').length;
+      const questions = () => document.querySelectorAll('[data-testid="chatQuestion"]');
+      const questionCount = () => questions().length;
       const before = questionCount();
+      const lastQuestion = () => questions()[questionCount() - 1] || null;
+      const lastBefore = lastQuestion();
       const isStreaming = () => Boolean(document.querySelector('button[aria-label*="停止"], button[aria-label*="Stop"]'));
       const busyBefore = isStreaming();
-      const wasSent = () => questionCount() > before || (!busyBefore && isStreaming());
+      // A long chat keeps only its latest turns mounted, so the count can stay put when the prompt
+      // goes out: a new last question, or the editor emptying itself after the click, shows it too.
+      // Reporting a send that went out as failed made Bots fail runs Copilot had already answered.
+      const lastChanged = () => Boolean(lastQuestion()) && lastQuestion() !== lastBefore;
+      const editorCleared = () => String(input.innerText || '').replace(/[\\u200b-\\u200d\\ufeff\\s]/g, '') === '';
+      const wasSent = () =>
+        questionCount() > before || lastChanged() || editorCleared() || (!busyBefore && isStreaming());
       const waitFor = async (check, timeoutMs) => {
         const deadline = Date.now() + timeoutMs;
         for (;;) {
