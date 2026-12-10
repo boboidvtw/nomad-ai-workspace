@@ -14,6 +14,10 @@
 
 - **Desktop Agent 用視窗標題找不到視窗**：macOS 不給沒有「螢幕錄製」權限的 App 讀 CoreGraphics 的視窗標題（會變成空白或 App 名稱），打包版因此每次都誤報 `WINDOW_NOT_FOUND`。現在比對不到時，會對標題被隱藏的視窗（最多 5 個）各取一次快照，改用輔助使用 API 讀到的真實標題比對，選中的快照直接沿用，不必再授權螢幕錄製；`list-windows` 本身失敗（例如 `PERM_DENIED`）時，也會回報原本的錯誤，不再一律說找不到視窗。實測打包版（只有輔助使用授權）依「下載」選中 Finder「下載項目」視窗。
 - **刪除會議室後看不到「已刪除會議室」**：重新載入會議室清單（包括伺服器送來的 `room:removed` 事件）會清空狀態列。現在它只清掉自己寫的「會議室需要在 Nomad Studio 內使用」。
+- **Evolver 重開 Studio 會刪掉 `dynamic_rules.md` 裡其他工具寫的內容**：Studio 每次啟動都會建立 `EvolverWorkbench({ persistToDisk: true })` 並同步三個輸出，原本會把 Evolver 區塊整段重寫，連 `knowledge_injection.py` 寫在區塊裡的「Harness² 元件成本階層」段落和各基因後面的 `Auto-Trigger Route` 註記一起刪掉。現在只重建區塊裡的基因條目，前言和其他工具寫的註記都會保留，基因也改成依 gene ID 排序，兩個寫入者不再互相調換順序。
+- **Evolver 把沒跑過的評測寫成 100% 通過**：種子基因和合成的候選基因原本預設 `pass_rate: 1.0`、`74/74`，還指向 repo 裡不存在的 eval 腳本。現在沒有實際跑過的評測一律標為 `UNVERIFIED`，通過率與回歸數字為 `null`，不存在的 eval 路徑也移除；shadow-sandbox 閘門把缺少的通過率當成「未量測」，有回報且低於 1.0 的仍然擋下。決定維持允許核准 `UNVERIFIED` 基因，理由記在 `docs/out-of-scope/evolver-block-unverified-approval.md`。
+- **Playwright 勾選框基因教 AI 繞過 DOM 事件**：`GEN_UI_PLAYWRIGHT_LABEL_001` 原本叫 AI 不要對被 `<label>` 包住的勾選框用 `page.check()`，改用 `evaluate` 直接設 `el.checked = true`。實測 Playwright 1.60.0 + Chrome 158，各種被 label 包住的勾選框用 `check()` 都只點一次並觸發 click/input/change；直接設 `el.checked = true` 不會觸發任何事件，靠 change 更新的畫面狀態仍是 false。基因改為建議 `locator.check()` 或 `getByLabel(...).check()`，再用 `toBeChecked()` 斷言，並禁止直接指定 `checked`；hook guard 改為對 `.checked = true` 發出警告。
+- **Claude 規則檔宣稱有不存在的 guard hook**：`~/.claude/rules/common/evolver-genes.md` 每條基因都列一行 `PreToolUse Guard`，但 Claude 端沒有任何 hook 會讀 `evolver-guard-rules.json`。現在只有 `~/.claude/settings.json` 裡有 hook 指令引用 `evolver-guard` 時才輸出這一行。
 
 ### ✨ 新增 (Added)
 
@@ -33,6 +37,7 @@
   - 成員回覆中以 `DECISION:` 或 `決議：` 開頭的行會收進會議室的「📌 決議」清單（最多 50 條）。舊的 `rooms.json` 照常載入。
   - 重複的決議只記一次；最近 20 條決議會附在每位成員的提示詞裡，討論拉長後也不會忘記已定案的事。
 - **Dashboard 一鍵啟動與關閉**：每張卡片都能直接啟動或關閉該項目，並附操作說明。動作由本機白名單執行，按鈕只送服務 ID。
+- **Evolver 的 Claude 領域基因改為按需載入**：基因新增 `scope`。`general` 與 `shell-governance` 留在常駐的 `~/.claude/rules/common/evolver-genes.md`；其他領域寫到 `~/.claude/reference/evolver/<domain>.md`，常駐檔每個領域留一行索引，說明什麼時候去讀。放在子目錄是因為 agent-prompts 的 `install-claude.sh` 會刪掉 `reference/*.md`。基因撤銷時，它對應的產生檔會被清掉；沒有產生標頭的手寫檔保留。
 
 ### 🔒 安全性 (Security)
 
