@@ -14,6 +14,11 @@ test('Sandbox gate: parseTestSummary reads counts from a failing run', () => {
   assert.deepStrictEqual(parseTestSummary(RED), { total: 12, pass: 10, fail: 2, skipped: 0 });
 });
 
+test('Sandbox gate: parseTestSummary reads the TAP reporter summary (Node 22 without a TTY)', () => {
+  const tap = '# tests 12\n# suites 0\n# pass 12\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
+  assert.deepStrictEqual(parseTestSummary(tap), { total: 12, pass: 12, fail: 0, skipped: 0 });
+});
+
 test('Sandbox gate: parseTestSummary returns null when there is no summary', () => {
   assert.strictEqual(parseTestSummary('SyntaxError: Unexpected token'), null);
 });

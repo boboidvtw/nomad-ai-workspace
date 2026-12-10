@@ -1226,6 +1226,15 @@ ipcMain.handle('nomad:evolver-run-sandbox-tests', () => {
   return runSandboxTests({ root: path.join(__dirname, '..') });
 });
 
+// Runs a gene's evalScript with node --test and records VERIFIED / FAILED (UNVERIFIED when it cannot run)
+ipcMain.handle('nomad:evolver-run-gene-eval', (_event, { geneId }) => {
+  return evolverWorkbench.runGeneEval(geneId);
+});
+
+ipcMain.handle('nomad:evolver-run-gene-evals', () => {
+  return evolverWorkbench.runGeneEvals();
+});
+
 // App Lifecycle
 app.on('before-quit', async () => {
   app.isQuitting = true;

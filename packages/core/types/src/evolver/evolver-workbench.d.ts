@@ -88,13 +88,17 @@ export type GeneVerification = {
      */
     evalScript: string | null;
     /**
-     * - treated as UNVERIFIED when omitted
+     * - treated as UNVERIFIED when omitted; only the eval runner sets VERIFIED / FAILED
      */
-    status?: "VERIFIED" | "UNVERIFIED" | undefined;
+    status?: "FAILED" | "VERIFIED" | "UNVERIFIED" | undefined;
     passRate: number | null;
     regressionPassed: number | null;
     regressionTotal: number | null;
     tokenDelta: number;
+    /**
+     * - when the last eval that printed a node:test summary finished
+     */
+    evaluatedAt?: string | null | undefined;
 };
 export type HarnessGene = {
     geneId: string;
@@ -152,6 +156,13 @@ export type SurgicalPatchItem = {
     };
 };
 export type GeneScope = "always" | "on_demand";
+export type GeneEvalOptions = {
+    exists?: ((p: string) => boolean) | undefined;
+    exec?: import("./gene-eval-runner").EvalExec | undefined;
+    bin?: string | undefined;
+    now?: (() => Date) | undefined;
+    timeoutMs?: number | undefined;
+};
 export type HarnessComponentForm = "SKILL" | "SCRIPT" | "SUBAGENT" | "HOOK" | "ALWAYS_ON_RULE";
 /**
  * @typedef {'RULE' | 'HOOK' | 'SKILL_PATCH' | 'HYBRID'} GeneMutationType
@@ -163,11 +174,12 @@ export type HarnessComponentForm = "SKILL" | "SCRIPT" | "SUBAGENT" | "HOOK" | "A
  * Only an eval that actually ran may report numbers; everything else stays UNVERIFIED with null counts.
  * @typedef {Object} GeneVerification
  * @property {string | null} evalScript - repo-relative path of an eval that exists, or null
- * @property {'VERIFIED' | 'UNVERIFIED'} [status] - treated as UNVERIFIED when omitted
+ * @property {'VERIFIED' | 'FAILED' | 'UNVERIFIED'} [status] - treated as UNVERIFIED when omitted; only the eval runner sets VERIFIED / FAILED
  * @property {number | null} passRate
  * @property {number | null} regressionPassed
  * @property {number | null} regressionTotal
  * @property {number} tokenDelta
+ * @property {string | null} [evaluatedAt] - when the last eval that printed a node:test summary finished
  */
 /**
  * @typedef {Object} HarnessGene
@@ -465,6 +477,13 @@ export function createDefaultGenes(): HarnessGene[];
  * @returns {SurgicalPatchItem[]}
  */
 export function createDefaultSurgicalPatches(): SurgicalPatchItem[];
+/**
+ * Loads persisted genes from `experience-db/genes/evolver/*.json` and merges them with seed genes.
+ * @param {string} experienceDbGenesDir
+ * @param {HarnessGene[]} seedGenes
+ * @returns {HarnessGene[]}
+ */
+export function loadAndMergeGenesFromDisk(experienceDbGenesDir: string, seedGenes: HarnessGene[]): HarnessGene[];
 export class EvolverWorkbench {
     /**
      * @param {Object} [options]
@@ -473,6 +492,7 @@ export class EvolverWorkbench {
      * @param {number} [options.maxTokenDelta]
      * @param {boolean} [options.persistToDisk]
      * @param {Partial<EvolverTargetPaths>} [options.targetPaths]
+     * @param {string} [options.repoRoot] - root that gene evalScript paths are relative to
      */
     constructor(options?: {
         initialGenes?: HarnessGene[] | undefined;
@@ -480,10 +500,12 @@ export class EvolverWorkbench {
         maxTokenDelta?: number | undefined;
         persistToDisk?: boolean | undefined;
         targetPaths?: Partial<EvolverTargetPaths> | undefined;
+        repoRoot?: string | undefined;
     });
     maxTokenDelta: number;
     persistToDisk: boolean;
     targetPaths: EvolverTargetPaths;
+    repoRoot: string;
     /** @type {HarnessGene[]} */
     genes: HarnessGene[];
     /** @type {SurgicalPatchItem[]} */
@@ -629,6 +651,39 @@ export class EvolverWorkbench {
             paths: EvolverTargetPaths;
         } | null;
     }>;
+    /**
+     * Runs one gene's eval script for real (node --test) and records the result.
+     * @param {string} geneId
+     * @param {GeneEvalOptions} [options]
+     */
+    runGeneEval(geneId: string, options?: GeneEvalOptions): Promise<import("../result").UnitFailure<string> | import("../result").UnitSuccess<{
+        gene: HarnessGene;
+        evalResult: import("./gene-eval-runner").GeneEvalResult;
+        filesystemSync: {
+            writtenFiles: string[];
+            activeCount: number;
+            syncedAt: string;
+            paths: EvolverTargetPaths;
+        } | null;
+    }>>;
+    /**
+     * Runs the evals of the listed genes (default: every gene with an evalScript) one after
+     * another and syncs once. A run that printed a node:test summary sets VERIFIED / FAILED with
+     * real counts and a timestamp; any other outcome (no evalScript, file missing, crash, timeout)
+     * leaves the gene as it was and the result says UNVERIFIED with the reason.
+     * @param {string[]} [geneIds]
+     * @param {GeneEvalOptions} [options]
+     */
+    runGeneEvals(geneIds?: string[], options?: GeneEvalOptions): Promise<import("../result").UnitFailure<string> | import("../result").UnitSuccess<{
+        genes: HarnessGene[];
+        results: import("./gene-eval-runner").GeneEvalResult[];
+        filesystemSync: {
+            writtenFiles: string[];
+            activeCount: number;
+            syncedAt: string;
+            paths: EvolverTargetPaths;
+        } | null;
+    }>>;
     /**
      * Applies or rejects a surgical diff patch from the Shadow Worktree.
      * @param {string} patchId

@@ -9,6 +9,11 @@
 ### 🐛 修正 (Fixed)
 
 - **排程的 `cronExpr` 存了卻從來不會執行**：`RecurringScheduler` 只看 `intervalMs`，用 cron 表達式建立的排程只會每 5 分鐘（預設間隔）跑一次，行事曆的「預計」也完全忽略它。現在有 `cronExpr` 就依它的時間執行（5 欄位 cron 與 `@daily` 等縮寫；`timeZone` 填 IANA 時區，不填用這台電腦的時區，跨夏令時間也正確），每次執行後算出下一次並先寫入磁碟，重開 Studio 不會重複觸發；關機期間錯過的只補跑一次再等下個時間點，不會一次補好幾輪。表達式寫錯、時區不存在或像 `0 0 31 2 *` 這種永遠不會發生的日期，建立時直接回 400 並說明原因；已存檔但解析失敗的排程會被停用並記下 `lastError`。排程行事曆的預計時間改用同一套 cron 解析，預測和實際執行一致。
+- **Evolver 沙盒閘門在 Studio 裡讀不到測試結果**：「執行沙盒測試」只認 `node --test` spec 格式的 `ℹ tests` 摘要，但 Electron 45 內建的 Node 22 在沒有終端機時預設輸出 TAP 格式（`# tests`），結果總是顯示「no test summary found」並判定失敗。現在兩種格式都能讀。
+
+### ✨ 新增 (Added)
+
+- **Evolver 基因評測真的會執行了**：基因的 `verification.evalScript`（repo 內的 node:test 檔）現在可以用 `node --test` 實際執行並記錄結果。全部測試通過才是 `VERIFIED`，有失敗或結束碼不是 0 就是 `FAILED`，並寫下真實的通過數／執行數與 `evaluated_at`；沒有 evalScript、檔案不存在（打包版 App 不含測試檔）、逾時或沒有 summary 時維持 `UNVERIFIED`、不寫任何數字，也不會蓋掉之前量到的結果。shadow-sandbox 閘門會擋下 `FAILED` 基因的核准；`dynamic_rules.md` 與 Claude 規則檔的每條基因後面會標明「未驗證／已驗證 12/12／驗證失敗」。執行方式：`npm run evolver:eval`（預設只顯示，加 `--write` 才記錄並同步三庫）、Evolver 工作台基因卡片的「🧪 執行 Eval」按鈕。`GEN_UI_PLAYWRIGHT_LABEL_001` 補上 evalScript（`evolver-playwright-gene.test.js`）。評測不呼叫模型。說明見 `docs/EVOLVER_EVALS.md`。
 
 ---
 

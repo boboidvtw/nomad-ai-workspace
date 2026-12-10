@@ -205,8 +205,18 @@ const {
   distillDomainExperience,
   createDefaultGenes,
   createDefaultSurgicalPatches,
+  loadAndMergeGenesFromDisk,
   EvolverWorkbench,
 } = require('./src/evolver/evolver-workbench');
+
+// Evolver gene evals: run a gene's evalScript with node --test and record the real result
+const {
+  parseNodeTestSummary,
+  resolveEvalScriptPath,
+  runGeneEvalScript,
+  applyGeneEvalResult,
+  describeGeneVerification,
+} = require('./src/evolver/gene-eval-runner');
 
 // Themes shared by the Studio window and the Dashboard
 const {
@@ -379,5 +389,11 @@ module.exports = {
   distillDomainExperience,
   createDefaultGenes,
   createDefaultSurgicalPatches,
+  loadAndMergeGenesFromDisk,
   EvolverWorkbench,
+  parseNodeTestSummary,
+  resolveEvalScriptPath,
+  runGeneEvalScript,
+  applyGeneEvalResult,
+  describeGeneVerification,
 };

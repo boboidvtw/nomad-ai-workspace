@@ -16,6 +16,11 @@ const { ok, err } = require('../result');
 const { ErrorCodes } = require('../error-codes');
 const { computeDiff } = require('../diff/diff-engine');
 const { estimateTokens } = require('../pipeline/headroom');
+const {
+  runGeneEvalScript,
+  applyGeneEvalResult,
+  describeGeneVerification,
+} = require('./gene-eval-runner');
 
 /**
  * @typedef {'RULE' | 'HOOK' | 'SKILL_PATCH' | 'HYBRID'} GeneMutationType
@@ -29,11 +34,12 @@ const { estimateTokens } = require('../pipeline/headroom');
  * Only an eval that actually ran may report numbers; everything else stays UNVERIFIED with null counts.
  * @typedef {Object} GeneVerification
  * @property {string | null} evalScript - repo-relative path of an eval that exists, or null
- * @property {'VERIFIED' | 'UNVERIFIED'} [status] - treated as UNVERIFIED when omitted
+ * @property {'VERIFIED' | 'FAILED' | 'UNVERIFIED'} [status] - treated as UNVERIFIED when omitted; only the eval runner sets VERIFIED / FAILED
  * @property {number | null} passRate
  * @property {number | null} regressionPassed
  * @property {number | null} regressionTotal
  * @property {number} tokenDelta
+ * @property {string | null} [evaluatedAt] - when the last eval that printed a node:test summary finished
  */
 
 /**
@@ -74,6 +80,15 @@ const EVOLVER_BLOCK_END = '<!-- END_NOMAD_EVOLVER_GENES -->';
 
 /**
  * @typedef {'always' | 'on_demand'} GeneScope
+ */
+
+/**
+ * @typedef {Object} GeneEvalOptions
+ * @property {(p: string) => boolean} [exists]
+ * @property {import('./gene-eval-runner').EvalExec} [exec]
+ * @property {string} [bin]
+ * @property {() => Date} [now]
+ * @property {number} [timeoutMs]
  */
 
 /** Domains whose genes stay in the always-on Claude rules unless a gene sets `scope` itself. */
@@ -272,7 +287,12 @@ function compileGeneToThreeRepos(gene, options = {}) {
   const tokenDelta = gene.verification?.tokenDelta ?? estimateTokens(gene.ruleDirective);
   const passRate = gene.verification?.passRate ?? null;
   const evalScript = gene.verification?.evalScript ?? null;
-  const verificationStatus = gene.verification?.status === 'VERIFIED' ? 'VERIFIED' : 'UNVERIFIED';
+  const verificationStatus =
+    gene.verification?.status === 'VERIFIED' || gene.verification?.status === 'FAILED'
+      ? gene.verification.status
+      : 'UNVERIFIED';
+  const evaluatedAt = gene.verification?.evaluatedAt ?? null;
+  const verificationLabel = describeGeneVerification(gene.verification);
 
   const experienceDbYaml = [
     `gene_id: ${gene.geneId}`,
@@ -294,6 +314,7 @@ function compileGeneToThreeRepos(gene, options = {}) {
     `  status: "${verificationStatus}"`,
     `  eval_script: ${evalScript === null ? 'null' : `"${evalScript}"`}`,
     `  pass_rate: ${passRate}`,
+    `  evaluated_at: ${evaluatedAt === null ? 'null' : `"${evaluatedAt}"`}`,
     `  token_delta: ${tokenDelta}`,
   ].join('\n');
 
@@ -321,6 +342,7 @@ function compileGeneToThreeRepos(gene, options = {}) {
       pass_rate: passRate,
       regression_passed: gene.verification?.regressionPassed ?? null,
       regression_total: gene.verification?.regressionTotal ?? null,
+      evaluated_at: evaluatedAt,
       token_delta: tokenDelta,
     },
     telemetry: {
@@ -343,7 +365,7 @@ function compileGeneToThreeRepos(gene, options = {}) {
 
   const claudeConfigPatch = [
     `# [claude-config] Auto-Compiled Gene: ${gene.geneId} (${gene.domain})`,
-    `- **[${gene.geneId}]** (${gene.domain || 'general'}): ${gene.ruleDirective}`,
+    `- **[${gene.geneId}]** (${gene.domain || 'general'}): ${gene.ruleDirective} *(驗證: ${verificationLabel})*`,
     `  - *Trigger Symptom*: ${gene.triggerSymptom || 'N/A'}`,
     ...(options.claudeGuardHookActive
       ? [
@@ -354,7 +376,7 @@ function compileGeneToThreeRepos(gene, options = {}) {
 
   const geminiConfigPatch = [
     `<!-- [MacStudio-gemini-config] Auto-Compiled Gene: ${gene.geneId} -->`,
-    `- **[${gene.geneId} | ${gene.domain || 'general'}]**: ${gene.ruleDirective} *(觸發徵兆: ${gene.triggerSymptom || 'N/A'})*`,
+    `- **[${gene.geneId} | ${gene.domain || 'general'}]**: ${gene.ruleDirective} *(觸發徵兆: ${gene.triggerSymptom || 'N/A'})* *(驗證: ${verificationLabel})*`,
   ].join('\n');
 
   return ok({
@@ -1366,6 +1388,14 @@ function verifyGeneInShadowSandbox(gene, options = {}) {
   const passRate =
     typeof gene.verification?.passRate === 'number' ? gene.verification.passRate : null;
 
+  if (gene.verification?.status === 'FAILED') {
+    return err(
+      ErrorCodes.EVOLVER_SANDBOX_GATE_FAILED_003,
+      `Gene eval failed (${gene.verification.regressionPassed ?? '?'} / ${gene.verification.regressionTotal ?? '?'} passed); fix the gene or its eval before approving`,
+      { passRate, tokenDelta },
+    );
+  }
+
   if (passRate !== null && passRate < 1.0) {
     return err(
       ErrorCodes.EVOLVER_SANDBOX_GATE_FAILED_003,
@@ -1418,7 +1448,8 @@ function verifyGeneInShadowSandbox(gene, options = {}) {
  */
 function createDefaultGenes() {
   // Seed verification stays UNVERIFIED: none of these numbers came from a recorded eval run
-  // (three eval scripts never existed in the repo). Only a real run may fill them in.
+  // (three eval scripts never existed in the repo). Only a real run may fill them in:
+  // EvolverWorkbench#runGeneEval executes evalScript with node --test (npm run evolver:eval).
   /** @type {HarnessGene[]} */
   const rawGenes = [
     {
@@ -1473,7 +1504,7 @@ function createDefaultGenes() {
       },
       verification: {
         status: 'UNVERIFIED',
-        evalScript: null,
+        evalScript: 'packages/core/src/__tests__/evolver-playwright-gene.test.js',
         passRate: null,
         regressionPassed: null,
         regressionTotal: null,
@@ -1695,8 +1726,17 @@ function loadAndMergeGenesFromDisk(experienceDbGenesDir, seedGenes) {
               action: raw.hook_guard?.action || 'WARN_AND_INJECT_HINT',
             },
             verification: {
-              ...(raw.verification?.status === 'VERIFIED' ? { status: 'VERIFIED' } : {}),
-              evalScript: raw.verification?.eval_script ?? null,
+              ...(raw.verification?.status === 'VERIFIED' || raw.verification?.status === 'FAILED'
+                ? { status: raw.verification.status }
+                : {}),
+              // A seed gene that gained an evalScript keeps it even if older JSON on disk has null.
+              evalScript:
+                raw.verification?.eval_script ??
+                byId.get(raw.gene_id)?.verification?.evalScript ??
+                null,
+              ...(raw.verification?.evaluated_at
+                ? { evaluatedAt: raw.verification.evaluated_at }
+                : {}),
               passRate: raw.verification?.pass_rate ?? null,
               regressionPassed: raw.verification?.regression_passed ?? null,
               regressionTotal: raw.verification?.regression_total ?? null,
@@ -1733,11 +1773,15 @@ class EvolverWorkbench {
    * @param {number} [options.maxTokenDelta]
    * @param {boolean} [options.persistToDisk]
    * @param {Partial<EvolverTargetPaths>} [options.targetPaths]
+   * @param {string} [options.repoRoot] - root that gene evalScript paths are relative to
    */
   constructor(options = {}) {
     this.maxTokenDelta = options.maxTokenDelta ?? DEFAULT_MAX_TOKEN_DELTA;
     this.persistToDisk = Boolean(options.persistToDisk);
     this.targetPaths = resolveEvolverPaths(options.targetPaths || {});
+    // evalScript paths are repo-relative; in a packaged app this points inside the bundle,
+    // where test files are absent, so evals report UNVERIFIED instead of running.
+    this.repoRoot = options.repoRoot || path.resolve(__dirname, '..', '..', '..', '..');
 
     const baseGenes = Array.isArray(options.initialGenes)
       ? [...options.initialGenes]
@@ -2042,6 +2086,71 @@ class EvolverWorkbench {
   }
 
   /**
+   * Runs one gene's eval script for real (node --test) and records the result.
+   * @param {string} geneId
+   * @param {GeneEvalOptions} [options]
+   */
+  async runGeneEval(geneId, options = {}) {
+    if (!geneId || typeof geneId !== 'string') {
+      return err(ErrorCodes.EVOLVER_GENE_INVALID_001, 'geneId must be a non-empty string');
+    }
+    const res = await this.runGeneEvals([geneId], options);
+    if (!res.success) return res;
+    return ok({
+      gene: res.data.genes[0],
+      evalResult: res.data.results[0],
+      filesystemSync: res.data.filesystemSync,
+    });
+  }
+
+  /**
+   * Runs the evals of the listed genes (default: every gene with an evalScript) one after
+   * another and syncs once. A run that printed a node:test summary sets VERIFIED / FAILED with
+   * real counts and a timestamp; any other outcome (no evalScript, file missing, crash, timeout)
+   * leaves the gene as it was and the result says UNVERIFIED with the reason.
+   * @param {string[]} [geneIds]
+   * @param {GeneEvalOptions} [options]
+   */
+  async runGeneEvals(geneIds, options = {}) {
+    const ids = Array.isArray(geneIds)
+      ? geneIds
+      : this.genes.filter((g) => g.verification?.evalScript).map((g) => g.geneId);
+    /** @type {HarnessGene[]} */
+    const genes = [];
+    for (const id of ids) {
+      if (!id || typeof id !== 'string') {
+        return err(ErrorCodes.EVOLVER_GENE_INVALID_001, 'geneId must be a non-empty string');
+      }
+      const gene = this.genes.find((g) => g.geneId === id);
+      if (!gene) {
+        return err(ErrorCodes.EVOLVER_GENE_NOT_FOUND_002, `Gene not found: ${id}`);
+      }
+      genes.push(gene);
+    }
+
+    /** @type {import('./gene-eval-runner').GeneEvalResult[]} */
+    const results = [];
+    let changed = false;
+    for (const gene of genes) {
+      const result = await runGeneEvalScript(gene, { ...options, repoRoot: this.repoRoot });
+      results.push(result);
+      if (!result.ran) continue;
+      gene.verification = applyGeneEvalResult(gene.verification, result);
+      const compiled = compileGeneToThreeRepos(gene);
+      if (compiled.success) gene.compiledTargets = compiled.data;
+      changed = true;
+    }
+
+    let filesystemSync = null;
+    if (changed && this.persistToDisk) {
+      const syncRes = syncGenesToThreeRepos(this.genes, this.targetPaths);
+      if (!syncRes.success) return syncRes;
+      filesystemSync = syncRes.data;
+    }
+    return ok({ genes, results, filesystemSync });
+  }
+
+  /**
    * Applies or rejects a surgical diff patch from the Shadow Worktree.
    * @param {string} patchId
    * @param {'MERGE' | 'REJECT'} action
@@ -2124,5 +2233,6 @@ module.exports = {
   distillDomainExperience,
   createDefaultGenes,
   createDefaultSurgicalPatches,
+  loadAndMergeGenesFromDisk,
   EvolverWorkbench,
 };
