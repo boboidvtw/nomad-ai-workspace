@@ -309,6 +309,59 @@ test('M3: a bot that stays blocked past the budget fails and stays blocked', asy
   assert.strictEqual(h.roster.getAgent('agent-claude').data.state, 'blocked');
 });
 
+test('a send that fails on a signed-out page marks the bot blocked, not unknown', async () => {
+  const h = blockedHarness([], {
+    inject: async (/** @type {string} */ platform) => ({
+      [platform]: { ok: false, error: 'Claude input not found' },
+    }),
+    checkBlocked: async () => ({ blocked: true, reason: 'Signed out of Claude; sign in again' }),
+    composerWaitMs: 0,
+  });
+
+  const res = await h.run();
+
+  assert.strictEqual(res.success, false);
+  assert.match(res.message, /blocked/);
+  assert.doesNotMatch(res.message, /input not found/);
+  assert.strictEqual(res.details.blocked, true);
+  assert.strictEqual(h.roster.getAgent('agent-claude').data.state, 'blocked');
+  assert.strictEqual(h.notices.length, 1);
+  assert.match(h.notices[0].reason, /Signed out/);
+});
+
+test('a send that fails on a page that is not blocked stays an inject failure', async () => {
+  const h = blockedHarness([], {
+    inject: async (/** @type {string} */ platform) => ({
+      [platform]: { ok: false, error: 'Claude input not found' },
+    }),
+    checkBlocked: async () => ({ blocked: false }),
+    composerWaitMs: 0,
+  });
+
+  const res = await h.run();
+
+  assert.strictEqual(res.success, false);
+  assert.match(res.message, /input not found/);
+  assert.strictEqual(h.notices.length, 0);
+});
+
+test('a check that throws does not hide the inject failure', async () => {
+  const h = blockedHarness([], {
+    inject: async (/** @type {string} */ platform) => ({
+      [platform]: { ok: false, error: 'Claude input not found' },
+    }),
+    checkBlocked: async () => {
+      throw new Error('view gone');
+    },
+    composerWaitMs: 0,
+  });
+
+  const res = await h.run();
+
+  assert.strictEqual(res.success, false);
+  assert.match(res.message, /input not found/);
+});
+
 test('reads the reply on the page before the send and hands it to the wait', async () => {
   /** @type {string[]} */
   const order = [];

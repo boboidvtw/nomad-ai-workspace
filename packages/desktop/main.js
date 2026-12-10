@@ -545,6 +545,8 @@ async function createMainWindow() {
     },
     openChat: openPlatformChat,
     currentUrl: async (platform) => views[platform]?.view.webContents.getURL() || null,
+    checkBlocked: async (platform) =>
+      orchestrator?.checkBlocked ? orchestrator.checkBlocked(platform) : { blocked: false },
     notify: notifyBotBlocked,
     localModelClient,
     mcpGateway,

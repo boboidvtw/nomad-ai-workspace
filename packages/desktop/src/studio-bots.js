@@ -29,6 +29,7 @@ const TASK_REPLY_TIMEOUT_MS = 180000;
  * @property {(platform: string) => Promise<ReplySnapshot>} [readReply]
  * @property {(platform: string, url: string | null) => Promise<{ ok: boolean, error?: string }>} openChat
  * @property {(platform: string) => Promise<string | null>} currentUrl
+ * @property {(platform: string) => Promise<{ blocked: boolean, reason?: string }>} [checkBlocked]
  * @property {(notice: any) => void} notify
  * @property {{ chatCompletion: (req: any) => Promise<any> }} [localModelClient]
  * @property {import('@nomad/core').McpGateway} [mcpGateway]
@@ -61,6 +62,7 @@ function createStudioBots(deps) {
       deps.awaitSettled(platform, { maxWaitMs: TASK_REPLY_TIMEOUT_MS, previous }),
     openChat: enabled ? deps.openChat : undefined,
     currentUrl: enabled ? deps.currentUrl : undefined,
+    checkBlocked: deps.checkBlocked,
     notify: deps.notify,
   });
 
