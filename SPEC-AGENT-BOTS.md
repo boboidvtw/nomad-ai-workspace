@@ -392,6 +392,7 @@ M7 只依賴 M0、M1；M8 依賴 M1–M4
 - Copilot 偶爾送不出去（`Copilot did not send the prompt`），擷取率低於 9/10。
 - 用量上限、限流的 blocked 規則需要在真實畫面出現時再對照。
 - Claude 跨重啟的永久對話：重啟 Studio 後執行 `node scripts/bots-capture-check.mjs --bots claudecode --runs 1`，「same chat as last report」應為 yes。
+- 擷取檢查（2026-12-10 起）：一定要用 `--bots` 指定 Bot（或 `--all`）；總訊息數超過 10 則要加 `--yes`；同一個 Bot 連續 2 次失敗就停止對它送出（`--keep-going` 才會繼續）。
 - herdr：安裝後建立與 `@handle` 同名的 agent，從 Bots 分頁派工。
 
 注意：擷取檢查每次都會對真實帳號送出探測訊息，建議用 `--bots` 與 `--runs` 限制次數。
