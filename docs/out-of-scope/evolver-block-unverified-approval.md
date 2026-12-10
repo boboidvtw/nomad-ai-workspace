@@ -16,3 +16,11 @@ rejects a reported `passRate` below 1.0.
 
 - Evolver gains a runner that actually executes a gene's `evalScript` and records the result,
   so a VERIFIED status can be earned rather than typed in.
+
+## Status (2026-12-10)
+
+The runner now exists: `EvolverWorkbench#runGeneEval` / `npm run evolver:eval` execute a gene's
+`evalScript` with `node --test` and record VERIFIED or FAILED with real counts (see
+`docs/EVOLVER_EVALS.md`). The gate now also rejects `FAILED` genes. The decision above still
+holds for now: only two seed genes have an `evalScript`, and synthesized candidates get none,
+so blocking UNVERIFIED approval would still block almost every gene.

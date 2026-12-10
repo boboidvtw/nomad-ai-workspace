@@ -34,6 +34,7 @@
     "clean:build": "find .build -mindepth 1 -maxdepth 1 ! -name sparkle-source-packages -exec rm -rf {} + && echo 'Cleared Xcode derived data (kept .build/sparkle-source-packages).'",
     "i18n:check": "node scripts/check-locale-keys.mjs",
     "regressions:check": "node scripts/validate-regression-notes.mjs",
+    "evolver:eval": "node scripts/evolver-eval.cjs",
     "filesize:check": "node scripts/check-file-size.mjs",
     "filesize:update": "node scripts/check-file-size.mjs --update",
     "typecheck": "tsc --noEmit",
