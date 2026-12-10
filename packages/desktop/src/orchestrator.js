@@ -48,7 +48,12 @@ function movedPastPrevious(previous, res, pageText, isStreaming) {
     // Another selector than the snapshot's means the page changed under us (the snapshot caught
     // a page still loading); its count cannot be compared, and its text could be the old reply.
     if (typeof res?.count !== 'number' || res.countOf !== previous.countOf) return false;
-    return res.count > previous.count && !res.isBaseline;
+    if (res.isBaseline) return false;
+    if (res.count > previous.count) return true;
+    // A virtualized list (grok.com keeps only the last few turns mounted) stops growing once it is
+    // full, and a new reply pushes the old one out. The last reply is then no longer the marked
+    // one and reads differently, which a page that merely re-rendered the old reply never does.
+    return res.count === previous.count && pageText !== '' && pageText !== previous.text;
   }
   return isStreaming || (res?.ok !== false && pageText !== previous.text);
 }
