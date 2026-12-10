@@ -103,6 +103,29 @@ test('a page that shows fewer replies than before is not treated as answered', a
   assert.strictEqual(res.text, '');
 });
 
+test('a full virtualized list still counts a different, unmarked last reply as new', async () => {
+  // grok.com keeps five turns mounted: the count stays at five when a reply arrives.
+  const orch = makeOrchestrator([
+    { text: 'Old answer', count: 3, isBaseline: true },
+    { text: 'New', count: 3, streaming: true },
+    { text: 'New', count: 3 },
+    { text: 'New', count: 3 },
+  ]);
+
+  const res = await orch.awaitSettled('grok', { previous: OLD });
+
+  assert.deepStrictEqual(res, { settled: true, text: 'New' });
+});
+
+test('an old reply that re-renders unmarked at the same count is not taken as new', async () => {
+  const orch = makeOrchestrator([{ text: 'Old answer', count: 3 }]);
+
+  const res = await orch.awaitSettled('grok', { previous: OLD });
+
+  assert.strictEqual(res.settled, false);
+  assert.strictEqual(res.text, '');
+});
+
 test('older replies loading in above the old one do not count as a new reply', async () => {
   // Perplexity renders earlier answers late; the reply marked before the send is still last.
   const orch = makeOrchestrator([{ text: 'Old answer', count: 5, isBaseline: true }]);
