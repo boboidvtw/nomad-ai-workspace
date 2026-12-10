@@ -15,6 +15,14 @@
 
 - **Evolver 基因評測真的會執行了**：基因的 `verification.evalScript`（repo 內的 node:test 檔）現在可以用 `node --test` 實際執行並記錄結果。全部測試通過才是 `VERIFIED`，有失敗或結束碼不是 0 就是 `FAILED`，並寫下真實的通過數／執行數與 `evaluated_at`；沒有 evalScript、檔案不存在（打包版 App 不含測試檔）、逾時或沒有 summary 時維持 `UNVERIFIED`、不寫任何數字，也不會蓋掉之前量到的結果。shadow-sandbox 閘門會擋下 `FAILED` 基因的核准；`dynamic_rules.md` 與 Claude 規則檔的每條基因後面會標明「未驗證／已驗證 12/12／驗證失敗」。執行方式：`npm run evolver:eval`（預設只顯示，加 `--write` 才記錄並同步三庫）、Evolver 工作台基因卡片的「🧪 執行 Eval」按鈕。`GEN_UI_PLAYWRIGHT_LABEL_001` 補上 evalScript（`evolver-playwright-gene.test.js`）。評測不呼叫模型。說明見 `docs/EVOLVER_EVALS.md`。
 
+### 🔒 安全性 (Security)
+
+- **清掉 Dependabot 的 30 個安全警示（1 critical、20 high、6 moderate、3 low）**：全部在根目錄 `package-lock.json`，其中只有 katex 是正式相依（low），其餘都是開發／打包工具鏈，不會進到擴充功能或 Studio 的執行環境。
+  - `cross-spawn` 7.0.6 → 7.1.2（GHSA-ghv9-86vm-4v8m critical、GHSA-m6qr-m48x-3xhh、GHSA-w3gc-668g-rf8f）；`node-forge` 1.4.3 → 1.4.4（GHSA-w73w-hhm4-q25p）；另外 `npm audit` 回報但 Dependabot 沒列出的 `ws` 8.22.0 → 8.23.2（high）。
+  - `tar` 7.5.22 → 8.1.6，一次修掉 18 個 high／moderate 警示。electron-builder 與 node-gyp 都還鎖在 tar 7，所以用 `overrides` 強制升級；`@electron/asar` 同步升到 4.3.4（跟著用 glob 14，修掉 GHSA-c6wh-w8c3-cv3g），`minimatch` 統一為 11.0.12（GHSA-c859-jr93-m5j4、GHSA-g3hv-75wg-m249），`css-what` 升到 8.1.0（GHSA-4x64-245j-54h4），`node-notifier` 底下的 `uuid` 8.3.2 改用 11.1.1（GHSA-w5hq-g745-h8pq）。
+  - `katex` `^0.16` → `^0.18.2`（GHSA-238p-pmpm-9mq7，根目錄與 `packages/gemini-nexus` 都改）。
+  - 驗證：`npm audit` 0 個漏洞；Studio 打包（`electron-builder --dir`，macOS 與 Linux）、三個瀏覽器版本、docs 建置和所有 CI 檢查都通過。
+
 ---
 
 ## [1.4.0] - 2026-12-10
