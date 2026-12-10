@@ -365,6 +365,37 @@ M7 只依賴 M0、M1；M8 依賴 M1–M4
 | herdr runner 實際執行                            | 本機沒有安裝 herdr；CLI 契約取自 herdr v0.9.3 原始碼（`src/cli/agent.rs`、`src/api/schema/response.rs`），測試使用模擬的 `execFile` | 安裝 herdr，建立名稱與 `@handle` 相同的 agent，從 Bots 分頁派工                                                        |
 | Dashboard Bots 分頁                              | **已用假資料的 bridge 在瀏覽器實測**：名單、詳情編輯、@mention 派送（含 HTML 跳脫）、會議室輪流發言、SSE 更新都正常                 | —                                                                                                                      |
 
+> 2026-12-10 的實機驗證結果見 §11.4。
+
+### 11.4 實機驗證紀錄（2026-12-10）
+
+在 Mac 上從 repo（main）啟動 Studio，用 `scripts/bots-capture-check.mjs` 與 bridge 的 debug 端點（唯讀）驗證。判定：PASS／FAIL／待人工。
+
+| 項目                         | 結果                                                                                                                                                                                                                               | 證據                                                                                                                                                                                                                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §8 回覆擷取成功率            | ChatGPT、Gemini、Perplexity **PASS**（各 10/10）；Claude **PASS**（3/3，使用者登入後）；Grok 修正後 **PASS**（3/3）；Copilot **FAIL**（第一輪 8/10，第二輪前 5 次又有 3 次失敗，皆為 `Copilot did not send the prompt`，原因待查） | 報告在 `~/.nomad/capture-checks/`。Grok 修正前每次都逾時（約 188 秒），原因見下方                                                                                                                                                                                                     |
+| blocked 偵測規則命中真實畫面 | 登出（Claude）**PASS**；用量上限、限流規則**尚未用真實畫面驗證**                                                                                                                                                                   | Claude 登出時對真實頁面（`claude.ai/login?...`）跑 `detectBlocked`，得到 `{"blocked":true,"ruleId":"signed-out"}`；登入後回 `{"blocked":false}`（Claude、Grok 對照）。#105 修正後，送出失敗的登出頁面讓 Bot 變成 `blocked`，時間軸記下 `Blocked: Signed out of Claude; sign in again` |
+| 永久對話跨重啟               | Grok **PASS**（間接證據）；Claude **待人工**                                                                                                                                                                                       | Grok 的綁定對話 `grok.com/c/44d5c473…` 在當天 4 次重啟 Studio 後仍是同一個，探測訊息都落在同一個對話；Claude 重新登入後綁定的是新對話（`claude.ai/chat/edd0a04a…`），同一次連續 3 次探測「same chat as last report」為 yes，但還沒有跨重啟的紀錄                                      |
+| herdr runner                 | **待人工**                                                                                                                                                                                                                         | 本機未安裝 herdr（`which herdr` 找不到），未安裝、未執行                                                                                                                                                                                                                              |
+| Dashboard Bots 分頁          | **PASS**                                                                                                                                                                                                                           | `/dashboard` 回 200，頁面含 Bots 分頁；先前已用假資料 bridge 驗證互動                                                                                                                                                                                                                 |
+
+驗證中發現並已修正的問題：
+
+| 問題                                                                                                                                   | 修正                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| grok.com 改版：`assistant-message` 內沒有 `.response-content-markdown`，`div[data-testid*="response"]` 只命中空的 footer，擷取到空字串 | #104 加入 `[data-testid="assistant-message"] > div:not([data-testid])`   |
+| grok.com 的對話列表是虛擬化的（只掛載最後 5 個回合），永久對話很長，`count` 不再增加，`movedPastPrevious` 永遠等不到新回覆             | #106：count 相同、最後一則回覆不再帶送出前的標記且內容不同時，視為新回覆 |
+| 登出頁面沒有輸入框，送出先失敗，blocked 檢查走不到，Bot 變成 unknown 而不是「需要你」                                                  | #105：送出失敗時用 `checkBlocked` 檢查頁面，blocked 就走 `onBlocked`     |
+
+仍待處理：
+
+- Copilot 偶爾送不出去（`Copilot did not send the prompt`），擷取率低於 9/10。
+- 用量上限、限流的 blocked 規則需要在真實畫面出現時再對照。
+- Claude 跨重啟的永久對話：重啟 Studio 後執行 `node scripts/bots-capture-check.mjs --bots claudecode --runs 1`，「same chat as last report」應為 yes。
+- herdr：安裝後建立與 `@handle` 同名的 agent，從 Bots 分頁派工。
+
+注意：擷取檢查每次都會對真實帳號送出探測訊息，建議用 `--bots` 與 `--runs` 限制次數。
+
 ## 12. 借鏡 Cumora 的會議室協作規則（2026-11-04）
 
 Cumora 是「agent 與人同在一個團隊聊天室」的開源產品。它的成員**同時**被喚醒，所以需要伺服器仲裁；Nomad 的會議室**依序**驅動成員，後一位看得到前一位的回覆，不會撞車。因此只移植「判斷」層，不移植併發防線。
