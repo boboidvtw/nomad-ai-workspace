@@ -14,6 +14,7 @@
 
 ### ✨ 新增 (Added)
 
+- **Dashboard 可以直接建立 cron 排程**：之前 `cronExpr` 只能用 API 建立，介面上沒有欄位。「新增定時巡檢排程」的執行週期多了「自訂時間（cron 表達式）」，選了就能填 5 欄位 cron（或 `@daily` 等縮寫）和時區（留空用這台電腦的時區）。表達式寫錯時直接顯示伺服器回的原因；排程卡片會顯示 `cron 0 9 * * *（Asia/Taipei）`，不再一律寫「每 5 分鐘」。
 - **Evolver 基因評測真的會執行了**：基因的 `verification.evalScript`（repo 內的 node:test 檔）現在可以用 `node --test` 實際執行並記錄結果。全部測試通過才是 `VERIFIED`，有失敗或結束碼不是 0 就是 `FAILED`，並寫下真實的通過數／執行數與 `evaluated_at`；沒有 evalScript、檔案不存在（打包版 App 不含測試檔）、逾時或沒有 summary 時維持 `UNVERIFIED`、不寫任何數字，也不會蓋掉之前量到的結果。shadow-sandbox 閘門會擋下 `FAILED` 基因的核准；`dynamic_rules.md` 與 Claude 規則檔的每條基因後面會標明「未驗證／已驗證 12/12／驗證失敗」。執行方式：`npm run evolver:eval`（預設只顯示，加 `--write` 才記錄並同步三庫）、Evolver 工作台基因卡片的「🧪 執行 Eval」按鈕。`GEN_UI_PLAYWRIGHT_LABEL_001` 補上 evalScript（`evolver-playwright-gene.test.js`）。評測不呼叫模型。說明見 `docs/EVOLVER_EVALS.md`。
 
 ### 🔒 安全性 (Security)

@@ -2070,14 +2070,37 @@
           </div>
           <div class="form-group">
             <label>執行週期 (Interval) *</label>
-            <select id="modal-sched-interval" class="form-select">
+            <select
+              id="modal-sched-interval"
+              class="form-select"
+              onchange="onScheduleIntervalChange()"
+            >
               <option value="60000">每 1 分鐘 (測試頻繁)</option>
               <option value="300000" selected>每 5 分鐘 (推薦常態)</option>
               <option value="900000">每 15 分鐘</option>
               <option value="1800000">每 30 分鐘</option>
               <option value="3600000">每 1 小時</option>
               <option value="86400000">每天 (24 小時)</option>
+              <option value="cron">自訂時間（cron 表達式）</option>
             </select>
+            <div id="modal-sched-cron-group" style="display: none; margin-top: 0.5rem">
+              <input
+                type="text"
+                id="modal-sched-cron"
+                class="form-input"
+                placeholder="例如：0 9 * * 1-5（平日早上 9 點）"
+              />
+              <input
+                type="text"
+                id="modal-sched-tz"
+                class="form-input"
+                style="margin-top: 0.4rem"
+                placeholder="時區，例如 Asia/Taipei（留空用這台電腦的時區）"
+              />
+              <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 0.3rem">
+                5 個欄位：分 時 日 月 星期；也可以用 @daily、@hourly 等縮寫。
+              </div>
+            </div>
           </div>
           <div class="form-group">
             <label>任務標題 *</label>
@@ -4987,8 +5010,13 @@
               : '<span class="status-badge" style="background: rgba(148, 163, 184, 0.15); color: var(--text-muted);">已暫停</span>';
 
             const intervalMinutes = Math.round((s.intervalMs || 300000) / 60000);
-            const intervalText =
-              intervalMinutes >= 60 ? intervalMinutes / 60 + ' 小時' : intervalMinutes + ' 分鐘';
+            const intervalText = s.cronExpr
+              ? 'cron ' +
+                escapeScheduleText(s.cronExpr) +
+                (s.timeZone ? '（' + escapeScheduleText(s.timeZone) + '）' : '')
+              : intervalMinutes >= 60
+                ? intervalMinutes / 60 + ' 小時'
+                : intervalMinutes + ' 分鐘';
 
             return (
               '<div class="schedule-card">' +
@@ -5002,7 +5030,7 @@
               (s.taskTemplate.title || '') +
               '</div>' +
               '<div class="schedule-meta">' +
-              '<span>⏱️ 每 ' +
+              (s.cronExpr ? '<span>🗓️ ' : '<span>⏱️ 每 ') +
               intervalText +
               '</span> · ' +
               '<span>🤖 ' +
@@ -5065,6 +5093,20 @@
         loadSchedulesData();
       }
 
+      /** @param {unknown} value */
+      function escapeScheduleText(value) {
+        return String(value).replace(
+          /[&<>"']/g,
+          (ch) =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] || ch,
+        );
+      }
+
+      function onScheduleIntervalChange() {
+        const isCron = document.getElementById('modal-sched-interval').value === 'cron';
+        document.getElementById('modal-sched-cron-group').style.display = isCron ? 'block' : 'none';
+      }
+
       function openCreateScheduleModal() {
         const modal = document.getElementById('create-schedule-modal');
         if (modal) modal.style.display = 'flex';
@@ -5077,7 +5119,17 @@
 
       async function submitCreateSchedule() {
         const name = document.getElementById('modal-sched-name').value.trim();
-        const intervalMs = Number(document.getElementById('modal-sched-interval').value) || 300000;
+        const intervalValue = document.getElementById('modal-sched-interval').value;
+        // A cron schedule runs at the times its expression names; the server checks it and answers
+        // 400 with the reason, which is shown as is.
+        const useCron = intervalValue === 'cron';
+        const cronExpr = useCron ? document.getElementById('modal-sched-cron').value.trim() : '';
+        const timeZone = useCron ? document.getElementById('modal-sched-tz').value.trim() : '';
+        const timing = useCron
+          ? timeZone
+            ? { cronExpr, timeZone }
+            : { cronExpr }
+          : { intervalMs: Number(intervalValue) || 300000 };
         const title = document.getElementById('modal-sched-task-title').value.trim();
         const desc = document.getElementById('modal-sched-task-desc').value.trim();
         const assignee = document.getElementById('modal-sched-assignee').value;
@@ -5088,6 +5140,10 @@
           alert('請輸入排程名稱與任務標題！');
           return;
         }
+        if (useCron && !cronExpr) {
+          alert('請輸入 cron 表達式，例如 0 9 * * *');
+          return;
+        }
 
         const base = await getApiBase();
         const res = await fetch(base + '/api/tasks/schedule', {
@@ -5095,7 +5151,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             name,
-            intervalMs,
+            ...timing,
             autoRun,
             taskTemplate: {
               title,
@@ -5112,9 +5168,19 @@
           document.getElementById('modal-sched-name').value = '';
           document.getElementById('modal-sched-task-title').value = '';
           document.getElementById('modal-sched-task-desc').value = '';
+          document.getElementById('modal-sched-cron').value = '';
+          document.getElementById('modal-sched-tz').value = '';
+          document.getElementById('modal-sched-interval').value = '300000';
+          onScheduleIntervalChange();
           loadSchedulesData();
         } else {
-          alert('建立定時排程失敗！');
+          let reason = '';
+          try {
+            reason = (await res.json()).message || '';
+          } catch {
+            // No JSON body: the generic message is all there is.
+          }
+          alert('建立定時排程失敗！' + (reason ? '\n' + reason : ''));
         }
       }
 
