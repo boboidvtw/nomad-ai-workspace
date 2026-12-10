@@ -39,6 +39,9 @@ const DEFAULT_COMPOSER_RETRY_MS = 1500;
  * @property {(platform: string, url: string | null) => Promise<{ ok: boolean, error?: string }>} [openChat]
  *   Loads `url`, or a new conversation when null, and resolves once the page is ready.
  * @property {(platform: string) => Promise<string | null>} [currentUrl]
+ * @property {(platform: string) => Promise<{ blocked: boolean, reason?: string }>} [checkBlocked]
+ *   Looks at the page when a send fails: a signed-out or rate-limited page has no input box, and
+ *   that is "needs you", not a broken send.
  * @property {(notice: BlockedNotice) => void} [notify] - called once when a run becomes blocked
  * @property {number} [blockedPollMs=5000] - how often to re-check a blocked page
  * @property {number} [maxBlockedMs=900000] - give up after the page stays blocked this long
@@ -155,11 +158,49 @@ function createWebviewTaskRunner(deps) {
   }
 
   /**
+   * A send that fails on a page that needs a person (signed out, usage limit) did not break: the
+   * page is blocked. Say so, so the bot turns "needs you" instead of "unknown". The message leaves
+   * out the injector's own error on purpose: "input not found" would send the bot to a new chat.
+   * @param {string} platform
+   * @param {string} detail
+   * @param {WaitHooks} hooks
+   */
+  async function injectFailure(platform, detail, hooks) {
+    /** @type {{ blocked: boolean, reason?: string }} */
+    let verdict = { blocked: false };
+    try {
+      if (deps.checkBlocked) verdict = await deps.checkBlocked(platform);
+    } catch {
+      // A check that could not run is not a blocked page.
+    }
+    if (!verdict.blocked) {
+      return err(ErrorCodes.BOT_INJECT_FAILED_006, `Injecting into ${platform} failed: ${detail}`);
+    }
+    const reason = verdict.reason || 'needs attention';
+    hooks.onBlocked?.(reason);
+    return err(
+      ErrorCodes.BOT_INJECT_FAILED_006,
+      `Injecting into ${platform} failed: blocked (${reason})`,
+      {
+        blocked: true,
+        reason,
+      },
+    );
+  }
+
+  /**
    * @param {string} platform
    * @param {string} prompt
    * @param {WaitHooks} hooks
    */
   async function sendAndWait(platform, prompt, hooks) {
+    /** @type {WaitHooks} */
+    const waitHooks = {
+      onBlocked: (reason) => {
+        deps.notify?.({ botId: null, botName: null, platform, reason });
+      },
+      ...hooks,
+    };
     const previous = deps.readReply
       ? await deps.readReply(platform)
       : { text: '', count: null, countOf: null };
@@ -172,27 +213,16 @@ function createWebviewTaskRunner(deps) {
         composerWait,
       );
     } catch (e) {
-      return err(
-        ErrorCodes.BOT_INJECT_FAILED_006,
-        `Injecting into ${platform} failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
+      return injectFailure(platform, e instanceof Error ? e.message : String(e), waitHooks);
     }
     const delivery = /** @type {{ ok?: boolean, error?: string } | undefined} */ (
       injected?.[platform]
     );
     if (!delivery?.ok) {
-      return err(
-        ErrorCodes.BOT_INJECT_FAILED_006,
-        `Injecting into ${platform} failed: ${delivery?.error || 'platform view unavailable'}`,
-      );
+      return injectFailure(platform, delivery?.error || 'platform view unavailable', waitHooks);
     }
 
-    return waitForReply(platform, previous, {
-      onBlocked: (reason) => {
-        deps.notify?.({ botId: null, botName: null, platform, reason });
-      },
-      ...hooks,
-    });
+    return waitForReply(platform, previous, waitHooks);
   }
 
   /**
