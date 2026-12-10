@@ -217,6 +217,15 @@ test('Injectors: ChatGPT types into the visible composer, not a hidden one', asy
  * @param {{ ignoresInsert?: boolean }} [opts]
  */
 function copilotPage(opts = {}) {
+  return copilotPageWith(opts);
+}
+
+/**
+ * Same page, with knobs for how the send shows up: `onSend` replaces the default (a new
+ * question bubble), `noSend` makes the button do nothing.
+ * @param {{ ignoresInsert?: boolean, onSend?: (doc: Document, editor: HTMLElement) => void, noSend?: boolean, questions?: number }} [opts]
+ */
+function copilotPageWith(opts = {}) {
   const { JSDOM } = require('jsdom');
   const dom = new JSDOM(
     '<!doctype html><body><div id="feed"></div>' +
@@ -233,11 +242,20 @@ function copilotPage(opts = {}) {
   };
   /** @type {string[]} */
   const sent = [];
-  doc.querySelector('button')?.addEventListener('click', () => {
-    sent.push(String(editor.textContent));
+  const feed = /** @type {HTMLElement} */ (doc.getElementById('feed'));
+  for (let i = 0; i < (opts.questions || 0); i++) {
     const bubble = doc.createElement('div');
     bubble.setAttribute('data-testid', 'chatQuestion');
-    doc.getElementById('feed')?.appendChild(bubble);
+    bubble.textContent = `old ${i}`;
+    feed.appendChild(bubble);
+  }
+  doc.querySelector('button')?.addEventListener('click', () => {
+    if (opts.noSend) return;
+    sent.push(String(editor.textContent));
+    if (opts.onSend) return opts.onSend(doc, editor);
+    const bubble = doc.createElement('div');
+    bubble.setAttribute('data-testid', 'chatQuestion');
+    feed.appendChild(bubble);
   });
   return { dom, sent };
 }
@@ -249,6 +267,50 @@ test('Injectors: Copilot replaces leftover text and confirms the send', async ()
 
   assert.deepStrictEqual({ ok: result.ok, via: result.via }, { ok: true, via: 'button' });
   assert.deepStrictEqual(sent, ['hello copilot']);
+});
+
+test('Injectors: Copilot confirms a send in a long chat whose question count stays the same', async () => {
+  // Five turns mounted: the new question pushes the oldest one out.
+  const { dom, sent } = copilotPageWith({
+    questions: 5,
+    onSend: (doc) => {
+      const feed = /** @type {HTMLElement} */ (doc.getElementById('feed'));
+      feed.firstElementChild?.remove();
+      const bubble = doc.createElement('div');
+      bubble.setAttribute('data-testid', 'chatQuestion');
+      bubble.textContent = 'hello copilot';
+      feed.appendChild(bubble);
+    },
+  });
+
+  const result = await dom.window.eval(PLATFORM_INJECTORS.copilot('hello copilot'));
+
+  assert.deepStrictEqual({ ok: result.ok, via: result.via }, { ok: true, via: 'button' });
+  assert.deepStrictEqual(sent, ['hello copilot']);
+});
+
+test('Injectors: Copilot confirms a send when the editor empties before the question renders', async () => {
+  const { dom, sent } = copilotPageWith({
+    questions: 5,
+    onSend: (_doc, editor) => {
+      editor.textContent = '';
+    },
+  });
+
+  const result = await dom.window.eval(PLATFORM_INJECTORS.copilot('hello copilot'));
+
+  assert.deepStrictEqual({ ok: result.ok, via: result.via }, { ok: true, via: 'button' });
+  assert.deepStrictEqual(sent, ['hello copilot']);
+});
+
+test('Injectors: Copilot still reports a send that never happened', async () => {
+  const { dom, sent } = copilotPageWith({ questions: 5, noSend: true });
+
+  const result = await dom.window.eval(PLATFORM_INJECTORS.copilot('hello copilot'));
+
+  assert.strictEqual(result.ok, false);
+  assert.match(result.error, /did not send the prompt/);
+  assert.deepStrictEqual(sent, []);
 });
 
 test('Injectors: Copilot refuses to send when the editor kept its old text', async () => {

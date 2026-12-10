@@ -8,6 +8,8 @@
 
 ### 🐛 修正 (Fixed)
 
+- **Copilot 送出成功卻回報「Copilot did not send the prompt」**：注入腳本只用「問題泡泡數量增加」或「開始串流」判斷送出成功。Bot 的永久對話很長，Copilot 只掛載最近幾個回合，數量不會增加；回覆又短又快時也可能錯過串流，結果明明送出了卻被當成失敗（2026-12-10 實機 10 次有 2 次）。現在最後一個問題換成新的、或編輯器在點擊後自己清空，也算送出成功；真的沒送出時仍會回報失敗。補上三個 jsdom 測試。
+- **Grok、登出頁面與長對話的 Bot 擷取問題（#104、#105、#106）**：grok.com 改版後回覆選擇器只命中空的 footer，擷取到空字串；grok.com 的對話列表是虛擬化的，長對話裡回覆數量不再增加，等不到新回覆；登出或被限流的頁面沒有輸入框，送出先失敗，Bot 變成 unknown 而不是「需要你」。三個都已修正，並在 SPEC-AGENT-BOTS §11.4 記錄實機驗證結果。
 - **Copilot 與 Perplexity 沒有 blocked 偵測規則**：這兩個平台在 `state-manifests.js` 裡完全沒有規則，Copilot 登出時頁面會跳到 `login.microsoftonline.com`（2026-12-10 實機看到），Bot 卻不會變成「需要你」。現在 Copilot 有登出（Microsoft 登入頁網址）、用量上限、限流三條規則，Perplexity 有用量上限、限流兩條。文字規則一樣只看 alert／dialog／banner／status 區塊，回覆內容提到「rate limit」不會誤判。另外新增頁面 fixture 測試：用 jsdom 跑真正的頁面快照腳本，涵蓋六個平台的用量上限與限流通知，以及回覆內文不誤判。
 - **排程的 `cronExpr` 存了卻從來不會執行**：`RecurringScheduler` 只看 `intervalMs`，用 cron 表達式建立的排程只會每 5 分鐘（預設間隔）跑一次，行事曆的「預計」也完全忽略它。現在有 `cronExpr` 就依它的時間執行（5 欄位 cron 與 `@daily` 等縮寫；`timeZone` 填 IANA 時區，不填用這台電腦的時區，跨夏令時間也正確），每次執行後算出下一次並先寫入磁碟，重開 Studio 不會重複觸發；關機期間錯過的只補跑一次再等下個時間點，不會一次補好幾輪。表達式寫錯、時區不存在或像 `0 0 31 2 *` 這種永遠不會發生的日期，建立時直接回 400 並說明原因；已存檔但解析失敗的排程會被停用並記下 `lastError`。排程行事曆的預計時間改用同一套 cron 解析，預測和實際執行一致。
 - **Evolver 沙盒閘門在 Studio 裡讀不到測試結果**：「執行沙盒測試」只認 `node --test` spec 格式的 `ℹ tests` 摘要，但 Electron 45 內建的 Node 22 在沒有終端機時預設輸出 TAP 格式（`# tests`），結果總是顯示「no test summary found」並判定失敗。現在兩種格式都能讀。
