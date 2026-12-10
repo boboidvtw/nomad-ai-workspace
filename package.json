@@ -70,7 +70,7 @@
   "dependencies": {
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "echarts": "6.1.0",
     "html-to-image": "^1.11.13",
     "json5": "^2.2.3",

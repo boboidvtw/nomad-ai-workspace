@@ -36,6 +36,7 @@
 
 ### 🔒 安全性 (Security)
 
+- **DOMPurify 3.4.17 升到 3.5.1**：修正正式相依的 high 等級漏洞 GHSA-hrxw-jjj6-2g2j（`SAFE_FOR_TEMPLATES` 繞過：巢狀 `<form>` 讓樣板運算式在消毒後的輸出重新解析時重新組合），以及 3.4.18 修正的 GHSA-qm7q-q8h9-jg8q。專案沒有使用 `SAFE_FOR_TEMPLATES`，3.5.x 的行為變更（`IN_PLACE`、`WHOLE_DOCUMENT`、DOM 節點輸入、`RETURN_DOM` 型別）都不影響目前的用法，所有呼叫都是傳入字串。
 - **桌面版 Electron 40 升到 45.2.1**：40 已不在官方支援範圍（只維護最新 3 個大版本），Chromium 漏洞不再修補。版本改為固定值，因為 electron-builder 找不到被提升到根目錄的 Electron。
   - macOS 上未簽章的版本從 Electron 42 起發不出系統通知；Bot 需要處理時改為 Dock 圖示跳動，App 內的 HUD 標記不變。
   - 根目錄的 `npm run desktop`、`desktop:dev` 改呼叫桌面套件自己的指令。
