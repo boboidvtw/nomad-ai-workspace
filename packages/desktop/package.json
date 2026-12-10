@@ -19,6 +19,12 @@
   },
   "productName": "Nomad AI Studio",
   "author": "bobo li <boboidvtw@gmail.com>",
+  "homepage": "https://github.com/boboidvtw/nomad-ai-workspace",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/boboidvtw/nomad-ai-workspace.git",
+    "directory": "packages/desktop"
+  },
   "build": {
     "appId": "com.nomad.aistudio",
     "productName": "Nomad AI Studio",

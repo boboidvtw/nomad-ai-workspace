@@ -47,23 +47,21 @@ jobs:
       - name: Build Desktop Application (macOS)
         if: matrix.platform == 'mac'
         working-directory: packages/desktop
-        run: npx electron-builder --mac
+        run: npx electron-builder --mac --publish never
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No Apple Developer ID / notarization secrets in this repo:
+          # skip identity auto-discovery and ship an unsigned (ad-hoc) build.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: Build Desktop Application (Windows)
         if: matrix.platform == 'win'
         working-directory: packages/desktop
-        run: npx electron-builder --win
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish never
 
       - name: Build Desktop Application (Linux)
         if: matrix.platform == 'linux'
         working-directory: packages/desktop
-        run: npx electron-builder --linux
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --linux --publish never
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -75,7 +73,7 @@ jobs:
             packages/desktop/dist-build/*.exe
             packages/desktop/dist-build/*.AppImage
             packages/desktop/dist-build/*.deb
-          if-no-files-found: warn
+          if-no-files-found: error
 
   publish:
     name: Publish GitHub Release Assets
