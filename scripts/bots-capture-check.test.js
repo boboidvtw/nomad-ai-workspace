@@ -9,7 +9,10 @@ import {
   classifyResult,
   compareChats,
   isEntryPoint,
+  MAX_UNCONFIRMED_MESSAGES,
   parseArgs,
+  planRun,
+  shouldStopBot,
   summarize,
 } from './bots-capture-check.mjs';
 
@@ -87,6 +90,61 @@ describe('bots-capture-check', () => {
       target: 0.9,
     });
     expect(() => parseArgs(['--nope', '1'])).toThrow('Unknown option --nope');
+  });
+
+  it('parses the flags that take no value', () => {
+    expect(parseArgs(['--all', '--runs', '2', '--yes', '--keep-going'])).toMatchObject({
+      all: true,
+      runs: 2,
+      yes: true,
+      keepGoing: true,
+    });
+    expect(parseArgs(['--bots', 'grok'])).toMatchObject({
+      all: false,
+      yes: false,
+      keepGoing: false,
+    });
+  });
+
+  const roster = [
+    { handle: 'claude', platform: 'claude' },
+    { handle: 'grok', platform: 'grok' },
+    { handle: 'chatgpt', platform: 'chatgpt' },
+    { handle: 'local', platform: 'local-model' },
+  ];
+
+  it('will not probe every bot unless asked to', () => {
+    const plan = planRun(parseArgs([]), roster);
+    expect(plan.error).toMatch(/--bots/);
+    expect(plan.bots).toEqual([]);
+
+    const all = planRun(parseArgs(['--all', '--runs', '1']), roster);
+    expect(all.error).toBeNull();
+    expect(all.bots.map((b) => b.handle)).toEqual(['claude', 'grok', 'chatgpt']);
+    expect(all.messages).toBe(3);
+  });
+
+  it('wants --yes before sending more than a few messages', () => {
+    const big = planRun(parseArgs(['--bots', 'claude,grok']), roster);
+    expect(big.messages).toBe(20);
+    expect(big.messages).toBeGreaterThan(MAX_UNCONFIRMED_MESSAGES);
+    expect(big.error).toMatch(/20 messages/);
+
+    expect(planRun(parseArgs(['--bots', 'claude,grok', '--yes']), roster).error).toBeNull();
+    expect(planRun(parseArgs(['--bots', 'grok', '--runs', '3']), roster)).toMatchObject({
+      messages: 3,
+      error: null,
+    });
+  });
+
+  it('stops probing a bot after two failed runs in a row', () => {
+    const opts = { keepGoing: false };
+    expect(shouldStopBot([{ outcome: 'timeout' }], opts)).toBe(false);
+    expect(shouldStopBot([{ outcome: 'captured' }, { outcome: 'timeout' }], opts)).toBe(false);
+    expect(shouldStopBot([{ outcome: 'timeout' }, { outcome: 'blocked' }], opts)).toBe(true);
+    expect(shouldStopBot([{ outcome: 'timeout' }, { outcome: 'error' }], { keepGoing: true })).toBe(
+      false,
+    );
   });
 
   it('detects the entry point through symlinked paths such as /tmp -> /private/tmp', () => {
