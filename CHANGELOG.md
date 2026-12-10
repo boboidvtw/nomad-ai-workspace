@@ -6,12 +6,17 @@
 
 ## [Unreleased]
 
+---
+
+## [1.4.0] - 2026-12-10
+
 ### 🗑️ 移除 (Removed)
 
 - **ComfyUI**：本機已解除安裝，移除 Dashboard 卡片、一鍵啟停、搜尋項目、Laya 分流選項與使用手冊中的說明。
 
 ### 🐛 修正 (Fixed)
 
+- **桌面版 release workflow 從來沒有成功過**：electron-builder 在 CI 偵測到 `GITHUB_TOKEN` 會自動嘗試發佈，又因 `packages/desktop/package.json` 沒有 `repository` 而在三個平台都失敗。現在建置一律 `--publish never`，發佈交給 release job；desktop 套件補上 `repository`、`homepage`；macOS 在沒有 Apple Developer ID / 公證憑證時產出未簽章（ad-hoc）的 dmg / zip；沒有產出檔案時直接失敗，不會發出空的 release。
 - **Desktop Agent 用視窗標題找不到視窗**：macOS 不給沒有「螢幕錄製」權限的 App 讀 CoreGraphics 的視窗標題（會變成空白或 App 名稱），打包版因此每次都誤報 `WINDOW_NOT_FOUND`。現在比對不到時，會對標題被隱藏的視窗（最多 5 個）各取一次快照，改用輔助使用 API 讀到的真實標題比對，選中的快照直接沿用，不必再授權螢幕錄製；`list-windows` 本身失敗（例如 `PERM_DENIED`）時，也會回報原本的錯誤，不再一律說找不到視窗。實測打包版（只有輔助使用授權）依「下載」選中 Finder「下載項目」視窗。
 - **刪除會議室後看不到「已刪除會議室」**：重新載入會議室清單（包括伺服器送來的 `room:removed` 事件）會清空狀態列。現在它只清掉自己寫的「會議室需要在 Nomad Studio 內使用」。
 - **Evolver 重開 Studio 會刪掉 `dynamic_rules.md` 裡其他工具寫的內容**：Studio 每次啟動都會建立 `EvolverWorkbench({ persistToDisk: true })` 並同步三個輸出，原本會把 Evolver 區塊整段重寫，連 `knowledge_injection.py` 寫在區塊裡的「Harness² 元件成本階層」段落和各基因後面的 `Auto-Trigger Route` 註記一起刪掉。現在只重建區塊裡的基因條目，前言和其他工具寫的註記都會保留，基因也改成依 gene ID 排序，兩個寫入者不再互相調換順序。
@@ -199,10 +204,6 @@
 - **`packages/gemini-voyager` 上游快照**：此為上游 Voyager v1.9.0（+17 commits）的未修改快照，根目錄 `src/` 已是其超集且無任何建置 / 測試使用（35MB、1688 檔、約 33 萬行）。改以 `voyager-upstream` git remote 追蹤上游，同步方式見 `docs/ARCHITECTURE.md`；subtree 匯入歷史仍保留於 git log。
 - **根目錄 vitest 不再掃描 `.claude/**`**：該處的 agent / 編輯器 worktree 是整份 repo 的副本，會被重複收集而產生假失敗。
 - **根目錄 vitest 不再掃描 `packages/**`**：子套件各有自己的測試執行器，先前被根目錄 vitest 誤收而產生 76 個假失敗檔案。
-
----
-
-## [1.4.0] - 2026-10-03
 
 ### 🤖 專案里程碑：對話紀錄全文檢索與語義標籤過濾、ChatGPT 專注模式預設與 macOS 原生透明選單列圖標 (Full-Text Search, Focus Startup & macOS Transparent Tray)
 
