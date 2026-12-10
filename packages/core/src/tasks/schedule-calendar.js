@@ -7,6 +7,7 @@
 
 const { ok, err } = require('../result');
 const { ErrorCodes } = require('../error-codes');
+const { parseCron, nextCronRun } = require('./cron');
 
 const MINUTE_MS = 60000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -125,12 +126,70 @@ function parseRange(from, to) {
 }
 
 /**
+ * @param {Map<string, CalendarPlannedItem>} items
+ * @param {import('./recurring-scheduler').Schedule} schedule
+ * @param {(ms: number) => string} dayOf
+ * @param {number} t
+ */
+function addOccurrence(items, schedule, dayOf, t) {
+  const key = dayOf(t);
+  const item = items.get(key);
+  if (item) item.count += 1;
+  else {
+    items.set(key, {
+      kind: 'planned',
+      scheduleId: schedule.id,
+      title: schedule.name,
+      assignee: schedule.taskTemplate?.assignee || null,
+      count: 1,
+      firstAt: new Date(t).toISOString(),
+    });
+  }
+}
+
+/**
+ * A cronExpr schedule fires at nextRunAt (an overdue one on the next poll), then at each cron
+ * occurrence after that, read in the schedule's own time zone (default: this machine's) with the
+ * same parser the scheduler uses. The window's viewer zone only decides which day a run lands on.
+ * @param {import('./recurring-scheduler').Schedule} schedule
+ * @param {{ fromMs: number, toMs: number, nowMs: number, dayOf: (ms: number) => string, max: number }} window
+ * @returns {{ items: Map<string, CalendarPlannedItem>, truncated: boolean }}
+ */
+function projectCronSchedule(schedule, window) {
+  /** @type {Map<string, CalendarPlannedItem>} */
+  const items = new Map();
+  const parsed = parseCron(schedule.cronExpr);
+  const next = Date.parse(schedule.nextRunAt);
+  if (!schedule.enabled || !parsed.success || Number.isNaN(next)) {
+    return { items, truncated: false };
+  }
+  const zone = schedule.timeZone || undefined;
+  let t = Math.max(next, window.nowMs);
+  if (t < window.fromMs) {
+    const jump = nextCronRun(parsed.data, window.fromMs - 1, zone);
+    if (!jump.success) return { items, truncated: false };
+    t = jump.data;
+  }
+  let count = 0;
+  while (t < window.toMs) {
+    if (count >= window.max) return { items, truncated: true };
+    count += 1;
+    addOccurrence(items, schedule, window.dayOf, t);
+    const following = nextCronRun(parsed.data, t, zone);
+    if (!following.success) break;
+    t = following.data;
+  }
+  return { items, truncated: false };
+}
+
+/**
  * The scheduler fires an overdue schedule on its next poll, then every intervalMs after that.
  * @param {import('./recurring-scheduler').Schedule} schedule
  * @param {{ fromMs: number, toMs: number, nowMs: number, dayOf: (ms: number) => string, max: number }} window
  * @returns {{ items: Map<string, CalendarPlannedItem>, truncated: boolean }}
  */
 function projectSchedule(schedule, window) {
+  if (schedule.cronExpr) return projectCronSchedule(schedule, window);
   /** @type {Map<string, CalendarPlannedItem>} */
   const items = new Map();
   const interval = Number(schedule.intervalMs);
@@ -144,19 +203,7 @@ function projectSchedule(schedule, window) {
   for (; t < window.toMs; t += interval) {
     if (count >= window.max) return { items, truncated: true };
     count += 1;
-    const key = window.dayOf(t);
-    const item = items.get(key);
-    if (item) item.count += 1;
-    else {
-      items.set(key, {
-        kind: 'planned',
-        scheduleId: schedule.id,
-        title: schedule.name,
-        assignee: schedule.taskTemplate?.assignee || null,
-        count: 1,
-        firstAt: new Date(t).toISOString(),
-      });
-    }
+    addOccurrence(items, schedule, window.dayOf, t);
   }
   return { items, truncated: false };
 }

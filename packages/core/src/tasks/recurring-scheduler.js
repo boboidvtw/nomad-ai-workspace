@@ -9,6 +9,7 @@ const os = require('node:os');
 const { ok, err } = require('../result');
 const { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } = require('../constants');
 const { ErrorCodes } = require('../error-codes');
+const { parseCron, nextCronRun, isValidTimeZone } = require('./cron');
 
 const DEFAULT_SCHEDULES_PATH = path.join(os.homedir(), '.nomad', 'recurring-tasks.json');
 
@@ -30,7 +31,8 @@ const DEFAULT_SCHEDULES_PATH = path.join(os.homedir(), '.nomad', 'recurring-task
  * @property {string} id
  * @property {string} name
  * @property {number} intervalMs
- * @property {string | null} [cronExpr]
+ * @property {string | null} [cronExpr] - 5-field cron expression; when set it replaces intervalMs for timing
+ * @property {string | null} [timeZone] - IANA zone the cron fields are read in; defaults to the machine's zone
  * @property {ScheduleTaskTemplate} taskTemplate
  * @property {boolean} enabled
  * @property {boolean} autoRun
@@ -38,6 +40,8 @@ const DEFAULT_SCHEDULES_PATH = path.join(os.homedir(), '.nomad', 'recurring-task
  * @property {string} createdAt
  * @property {string | null} [lastRunAt]
  * @property {string} nextRunAt
+ * @property {string | null} [lastError] - Why the schedule was switched off (invalid cronExpr), if it was
+ * @property {string | null} [lastErrorAt]
  */
 
 /** @type {Schedule[]} */
@@ -77,6 +81,22 @@ const DEFAULT_PRESET_SCHEDULES = [
     nextRunAt: new Date(Date.now() + 1800000).toISOString(),
   },
 ];
+
+/**
+ * When a schedule should fire after fromMs: the next cron occurrence for a cronExpr schedule
+ * (read in its time zone), otherwise fromMs + intervalMs. Occurrences missed while the process was
+ * down are never replayed: the result is always strictly after fromMs.
+ * @param {Pick<Schedule, 'intervalMs' | 'cronExpr' | 'timeZone'>} schedule
+ * @param {number} fromMs
+ * @returns {import('../result').UnitResult<string>}
+ */
+function computeNextRunAt(schedule, fromMs) {
+  if (!schedule.cronExpr) {
+    return ok(new Date(fromMs + schedule.intervalMs).toISOString());
+  }
+  const res = nextCronRun(schedule.cronExpr, fromMs, schedule.timeZone || undefined);
+  return res.success ? ok(new Date(res.data).toISOString()) : res;
+}
 
 const WEBVIEW_PLATFORMS = Object.freeze([
   'claude',
@@ -188,7 +208,7 @@ class RecurringScheduler {
     try {
       const raw = fs.readFileSync(customPath, 'utf8');
       if (!raw.trim()) {
-        return ok({ loaded: true, count: 0 });
+        return ok({ loaded: true, count: 0, invalidSchedules: [] });
       }
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) {
@@ -205,7 +225,13 @@ class RecurringScheduler {
         }
       }
 
-      return ok({ loaded: true, path: customPath, count: this.schedules.size });
+      const invalidSchedules = this._reconcileCronSchedules();
+      return ok({
+        loaded: true,
+        path: customPath,
+        count: this.schedules.size,
+        invalidSchedules,
+      });
     } catch (e) {
       return err(
         ErrorCodes.TASK_STORAGE_LOAD_FAILED_009,
@@ -216,8 +242,60 @@ class RecurringScheduler {
   }
 
   /**
+   * Restart policy for cron schedules, run after loading from disk. A persisted nextRunAt in the
+   * past is kept, so a schedule missed while the app was closed fires once on the first poll (the
+   * same catch-up an interval schedule gets) and then jumps to its next occurrence; missed
+   * occurrences are not replayed. A nextRunAt that is missing, unparsable, or later than the next
+   * occurrence (the file was edited by hand) is reset to the next occurrence. An expression that
+   * no longer parses switches the schedule off with lastError instead of silently never firing.
+   * @returns {Array<{ id: string, message: string }>}
+   */
+  _reconcileCronSchedules() {
+    /** @type {Array<{ id: string, message: string }>} */
+    const invalid = [];
+    const now = Date.now();
+    for (const schedule of this.schedules.values()) {
+      if (!schedule.cronExpr) continue;
+      const timeZoneOk = !schedule.timeZone || isValidTimeZone(schedule.timeZone);
+      const nextRes = timeZoneOk
+        ? computeNextRunAt(schedule, now)
+        : err(
+            ErrorCodes.TASK_SCHEDULE_INVALID_010,
+            'Unknown time zone "' + schedule.timeZone + '"',
+          );
+      if (!nextRes.success) {
+        invalid.push({ id: schedule.id, message: nextRes.message });
+        this._failSchedule(schedule, nextRes.message, false);
+        continue;
+      }
+      const persisted = Date.parse(schedule.nextRunAt);
+      if (Number.isNaN(persisted) || persisted > Date.parse(nextRes.data)) {
+        schedule.nextRunAt = nextRes.data;
+      }
+    }
+    return invalid;
+  }
+
+  /**
+   * Switches a schedule off because it can no longer be timed, and records why.
+   * @param {Schedule} schedule
+   * @param {string} message
+   * @param {boolean} [persist]
+   */
+  _failSchedule(schedule, message, persist = true) {
+    schedule.enabled = false;
+    schedule.lastError = message;
+    schedule.lastErrorAt = new Date().toISOString();
+    console.warn('[RecurringScheduler] Schedule "' + schedule.id + '" switched off: ' + message);
+    if (persist && this.autoPersist) {
+      this.saveToDisk();
+    }
+    this._notify('schedule:failed', { schedule, message });
+  }
+
+  /**
    * Registers a new recurring schedule
-   * @param {{ id?: string, name: string, intervalMs?: number, cronExpr?: string | null, taskTemplate: ScheduleTaskTemplate, enabled?: boolean, autoRun?: boolean }} config
+   * @param {{ id?: string, name: string, intervalMs?: number, cronExpr?: string | null, timeZone?: string | null, taskTemplate: ScheduleTaskTemplate, enabled?: boolean, autoRun?: boolean }} config
    * @returns {import('../result').UnitResult<Schedule>}
    */
   addSchedule(config) {
@@ -234,6 +312,17 @@ class RecurringScheduler {
         ErrorCodes.TASK_SCHEDULE_INVALID_010,
         'Schedule intervalMs must be at least 1000ms',
       );
+    }
+
+    let cronExpr = null;
+    if (config.cronExpr !== undefined && config.cronExpr !== null && config.cronExpr !== '') {
+      const parsed = parseCron(config.cronExpr);
+      if (!parsed.success) return parsed;
+      cronExpr = String(config.cronExpr).trim();
+    }
+    const timeZone = config.timeZone || null;
+    if (timeZone !== null && !isValidTimeZone(timeZone)) {
+      return err(ErrorCodes.TASK_SCHEDULE_INVALID_010, 'Unknown time zone "' + timeZone + '"');
     }
 
     const assignee = config.taskTemplate.assignee || 'agent-claude';
@@ -260,7 +349,8 @@ class RecurringScheduler {
       id,
       name: config.name.trim(),
       intervalMs,
-      cronExpr: config.cronExpr || null,
+      cronExpr,
+      timeZone,
       taskTemplate: {
         title: config.taskTemplate.title.trim(),
         description: config.taskTemplate.description || '',
@@ -276,6 +366,10 @@ class RecurringScheduler {
       lastRunAt: null,
       nextRunAt: new Date(now + intervalMs).toISOString(),
     };
+
+    const nextRes = computeNextRunAt(schedule, now);
+    if (!nextRes.success) return nextRes;
+    schedule.nextRunAt = nextRes.data;
 
     this.schedules.set(id, schedule);
     if (this.autoPersist) {
@@ -335,7 +429,14 @@ class RecurringScheduler {
 
     schedule.enabled = typeof enabled === 'boolean' ? enabled : !schedule.enabled;
     if (schedule.enabled) {
-      schedule.nextRunAt = new Date(Date.now() + schedule.intervalMs).toISOString();
+      const nextRes = computeNextRunAt(schedule, Date.now());
+      if (!nextRes.success) {
+        this._failSchedule(schedule, nextRes.message);
+        return nextRes;
+      }
+      schedule.nextRunAt = nextRes.data;
+      schedule.lastError = null;
+      schedule.lastErrorAt = null;
     }
     if (this.autoPersist) {
       this.saveToDisk();
@@ -375,9 +476,16 @@ class RecurringScheduler {
     }
 
     const createdTask = taskResult.data;
-    schedule.lastRunAt = new Date().toISOString();
+    const triggeredAt = Date.now();
+    schedule.lastRunAt = new Date(triggeredAt).toISOString();
     schedule.runCount = (schedule.runCount || 0) + 1;
-    schedule.nextRunAt = new Date(Date.now() + schedule.intervalMs).toISOString();
+    // Persisted before the run starts, so a crash mid-run cannot make a restart fire it again.
+    const nextRes = computeNextRunAt(schedule, triggeredAt);
+    if (nextRes.success) {
+      schedule.nextRunAt = nextRes.data;
+    } else {
+      this._failSchedule(schedule, nextRes.message, false);
+    }
 
     if (this.autoPersist) {
       this.saveToDisk();
@@ -435,6 +543,13 @@ class RecurringScheduler {
       const now = Date.now();
       for (const schedule of this.schedules.values()) {
         if (!schedule.enabled) continue;
+        if (schedule.cronExpr) {
+          const valid = parseCron(schedule.cronExpr);
+          if (!valid.success) {
+            this._failSchedule(schedule, valid.message);
+            continue;
+          }
+        }
         const nextTime = schedule.nextRunAt ? new Date(schedule.nextRunAt).getTime() : 0;
         if (now >= nextTime) {
           try {
@@ -466,6 +581,7 @@ class RecurringScheduler {
 }
 
 module.exports = {
+  computeNextRunAt,
   routineLabel,
   WEBVIEW_PLATFORMS,
   RecurringScheduler,

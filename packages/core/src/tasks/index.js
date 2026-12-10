@@ -19,6 +19,7 @@ const {
   routineLabel,
   WEBVIEW_PLATFORMS,
 } = require('./recurring-scheduler');
+const { parseCron, nextCronRun } = require('./cron');
 const { DEFAULT_MAX_CONCURRENT_WORKTREES, WorktreeManager } = require('./worktree-manager');
 const { CONTRACT_LOCKED_REGEX, P2PBus } = require('./p2p-bus');
 const { SharedContextPool } = require('./shared-context-pool');
@@ -41,6 +42,8 @@ module.exports = {
   ApprovalGate,
   TaskRunner,
   RecurringScheduler,
+  parseCron,
+  nextCronRun,
   DEFAULT_PRESET_SCHEDULES,
   DEFAULT_SCHEDULES_PATH,
   routineLabel,

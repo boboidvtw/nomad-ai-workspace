@@ -428,14 +428,22 @@ curl -s -X POST -H "Authorization: Bearer $(cat ~/.nomad/daemon-token)" http://1
 
 The Dashboard's "📅 排程行事曆" tab shows recurring schedules on a month grid, split into days in your computer's time zone:
 
-| Chip              | Meaning                                | Source                                                                         |
-| :---------------- | :------------------------------------- | :----------------------------------------------------------------------------- |
-| 預計 ×N (planned) | the schedule will run N times that day | projected from its next run time and interval; disabled schedules are left out |
-| 已跑 ×N (ran)     | the schedule created N tasks that day  | tasks' `metadata.triggeredByScheduleId`; red when any failed                   |
-| 回讀 (readback)   | a shipping readback is due             | see 7.14                                                                       |
-| 目標 (target)     | a shipping target date                 | see 7.14                                                                       |
+| Chip              | Meaning                                | Source                                                                                                |
+| :---------------- | :------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| 預計 ×N (planned) | the schedule will run N times that day | projected from its next run time and its interval or cron expression; disabled schedules are left out |
+| 已跑 ×N (ran)     | the schedule created N tasks that day  | tasks' `metadata.triggeredByScheduleId`; red when any failed                                          |
+| 回讀 (readback)   | a shipping readback is due             | see 7.14                                                                                              |
+| 目標 (target)     | a shipping target date                 | see 7.14                                                                                              |
 
 Days follow the browser's IANA time zone, so DST changes land on the right day. Click a day for details: first run time, assignee, and task counts per status. Very dense schedules (for example every second) are projected for their first 100,000 runs only, and the page says so.
+
+Besides a fixed interval, a schedule can run at set times with `cronExpr` (five fields: minute hour day-of-month month day-of-week, or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`). When `cronExpr` is set, `intervalMs` is ignored. `timeZone` is an IANA zone such as `Asia/Taipei`; leave it out to use the time zone of the computer running the daemon. The calendar's "planned" chips use the same rules. A bad expression, an unknown zone, or a date that never happens (such as `0 0 31 2 *`) is refused with a 400 and a reason when you create the schedule. If Studio was closed through a scheduled time, it runs once when you reopen it and then waits for the next time; it does not replay every missed run.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $(cat ~/.nomad/daemon-token)" -H "Content-Type: application/json" \
+  -d '{"name":"Morning digest","cronExpr":"0 9 * * *","timeZone":"Asia/Taipei","taskTemplate":{"title":"Summarise today"}}' \
+  http://127.0.0.1:8765/api/tasks/schedule
+```
 
 ```bash
 curl -s -H "Authorization: Bearer $(cat ~/.nomad/daemon-token)" \

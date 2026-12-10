@@ -70,10 +70,19 @@ By adopting **方案 A 原生整合 (Native In-Process Integration)**, Nomad AI 
 
 `buildScheduleCalendar` (`packages/core/src/tasks/schedule-calendar.js`) turns schedules into day buckets without running the scheduler loop:
 
-- **Planned**: occurrences start at `max(nextRunAt, now)`, because an overdue schedule fires on the next poll, then repeat every `intervalMs`. Disabled schedules have no plan. `cronExpr` is stored but never evaluated by the scheduler, so the calendar ignores it too.
+- **Planned**: occurrences start at `max(nextRunAt, now)`, because an overdue schedule fires on the next poll, then repeat every `intervalMs`. A schedule with a `cronExpr` repeats at each cron occurrence instead (`packages/core/src/tasks/cron.js`, read in the schedule's `timeZone`, default the machine's), using the same parser the scheduler uses to re-arm itself, so projection and execution agree. Disabled schedules have no plan.
 - **Ran**: tasks whose `metadata.triggeredByScheduleId` names the schedule, counted per status.
 - **Extras**: dated entries from other modules (shipping readbacks and targets).
 - Days are keyed in the viewer's IANA `timeZone` (DST-aware), or by `tzOffsetMinutes` (`Date#getTimezoneOffset()`, within ±1440) when no zone is given; a range covers at most 62 days and each schedule at most 100,000 occurrences (`truncated` lists the ones cut).
+
+### 6.1a Cron schedules
+
+A schedule with a `cronExpr` (5 fields, plus `@hourly`/`@daily`/`@weekly`/`@monthly`/`@yearly`) is timed by it instead of `intervalMs`; `RecurringScheduler` keeps polling, but `nextRunAt` comes from `computeNextRunAt`.
+
+- **Time zone**: the optional `timeZone` (IANA) decides what the fields mean; unset means the machine's zone. DST is followed: a wall time skipped by the spring jump is skipped that day, a repeated one fires once.
+- **After a run**: `nextRunAt` becomes the first occurrence strictly after the moment the run started and is persisted before the run, so a restart cannot fire it twice. A manual trigger leaves the next scheduled occurrence in place.
+- **Restart / catch-up**: same as interval schedules. An overdue persisted `nextRunAt` fires once on the first poll, then jumps ahead; missed occurrences are never replayed. A `nextRunAt` later than the next occurrence (hand-edited file) is pulled back.
+- **Invalid input**: `addSchedule` rejects a bad expression, an unknown zone, or one that never matches a date with `TASK_SCHEDULE_INVALID_010` and a message naming the field. A stored schedule that no longer parses is switched off with `lastError` / `lastErrorAt` and a `schedule:failed` event; re-enabling it returns the error.
 
 ### 6.2 Shipping lifecycle (borrowed from Cumora SHIPPING.md, MIT)
 

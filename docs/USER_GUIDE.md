@@ -432,14 +432,22 @@ curl -s -X POST -H "Authorization: Bearer $(cat ~/.nomad/daemon-token)" http://1
 
 Dashboard 的「📅 排程行事曆」分頁用月曆顯示定時排程，日期依你電腦的時區切分：
 
-| 標記    | 意思                      | 資料來源                                                  |
-| :------ | :------------------------ | :-------------------------------------------------------- |
-| 預計 ×N | 這天排程預計執行 N 次     | 用排程的下次執行時間和間隔往後推算；停用的排程不顯示      |
-| 已跑 ×N | 這天排程已經建立 N 個任務 | 任務的 `metadata.triggeredByScheduleId`；有失敗時標成紅色 |
-| 回讀    | 交付功能的回讀到期        | 見 7.14                                                   |
-| 目標    | 交付功能的目標日          | 見 7.14                                                   |
+| 標記    | 意思                      | 資料來源                                                             |
+| :------ | :------------------------ | :------------------------------------------------------------------- |
+| 預計 ×N | 這天排程預計執行 N 次     | 用排程的下次執行時間，依間隔或 cron 表達式往後推算；停用的排程不顯示 |
+| 已跑 ×N | 這天排程已經建立 N 個任務 | 任務的 `metadata.triggeredByScheduleId`；有失敗時標成紅色            |
+| 回讀    | 交付功能的回讀到期        | 見 7.14                                                              |
+| 目標    | 交付功能的目標日          | 見 7.14                                                              |
 
 時區優先用瀏覽器回報的 IANA 時區，跨夏令時間也會切對日期。點一天看明細：第一次執行時間、指派給誰、各狀態的任務數。太密集的排程（例如每秒一次）只推算前 10 萬次，畫面會提示。
+
+排程除了固定間隔，也可以用 `cronExpr` 指定執行時間（5 個欄位：分 時 日 月 週，也可以用 `@hourly`、`@daily`、`@weekly`、`@monthly`、`@yearly`）。有 `cronExpr` 時不看 `intervalMs`；`timeZone` 填 IANA 時區（例如 `Asia/Taipei`），不填就用執行 daemon 那台電腦的時區，行事曆的「預計」也是用同一套規則推算。表達式寫錯、時區不存在，或像 `0 0 31 2 *` 這種永遠不會發生的日期，都會在建立時回 400 並說明原因，不會存成一個永遠不跑的排程。Studio 關著的時候錯過的執行，重開後只會補跑一次，然後等下一個時間點，不會一次補好幾輪。
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $(cat ~/.nomad/daemon-token)" -H "Content-Type: application/json" \
+  -d '{"name":"早晨摘要","cronExpr":"0 9 * * *","timeZone":"Asia/Taipei","taskTemplate":{"title":"整理今天的待辦"}}' \
+  http://127.0.0.1:8765/api/tasks/schedule
+```
 
 ```bash
 curl -s -H "Authorization: Bearer $(cat ~/.nomad/daemon-token)" \

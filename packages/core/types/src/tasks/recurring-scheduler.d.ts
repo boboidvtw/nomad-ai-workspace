@@ -10,7 +10,14 @@ export type Schedule = {
     id: string;
     name: string;
     intervalMs: number;
+    /**
+     * - 5-field cron expression; when set it replaces intervalMs for timing
+     */
     cronExpr?: string | null | undefined;
+    /**
+     * - IANA zone the cron fields are read in; defaults to the machine's zone
+     */
+    timeZone?: string | null | undefined;
     taskTemplate: ScheduleTaskTemplate;
     enabled: boolean;
     autoRun: boolean;
@@ -18,7 +25,21 @@ export type Schedule = {
     createdAt: string;
     lastRunAt?: string | null | undefined;
     nextRunAt: string;
+    /**
+     * - Why the schedule was switched off (invalid cronExpr), if it was
+     */
+    lastError?: string | null | undefined;
+    lastErrorAt?: string | null | undefined;
 };
+/**
+ * When a schedule should fire after fromMs: the next cron occurrence for a cronExpr schedule
+ * (read in its time zone), otherwise fromMs + intervalMs. Occurrences missed while the process was
+ * down are never replayed: the result is always strictly after fromMs.
+ * @param {Pick<Schedule, 'intervalMs' | 'cronExpr' | 'timeZone'>} schedule
+ * @param {number} fromMs
+ * @returns {import('../result').UnitResult<string>}
+ */
+export function computeNextRunAt(schedule: Pick<Schedule, "intervalMs" | "cronExpr" | "timeZone">, fromMs: number): import("../result").UnitResult<string>;
 /**
  * Hermes-style routine label: `[bot:<handle>] <name>`. Falls back to the assignee id.
  * @param {{ name: string, taskTemplate: { assignee?: string } }} schedule
@@ -79,11 +100,45 @@ export class RecurringScheduler {
      */
     loadFromDisk(customPath?: string): import("../result").UnitFailure<"TASK_STORAGE_LOAD_FAILED_009"> | import("../result").UnitSuccess<{
         loaded: boolean;
+        path: string;
         count: number;
+        seededDefaults: boolean;
+    }> | import("../result").UnitSuccess<{
+        loaded: boolean;
+        count: number;
+        invalidSchedules: never[];
+    }> | import("../result").UnitSuccess<{
+        loaded: boolean;
+        path: string;
+        count: number;
+        invalidSchedules: {
+            id: string;
+            message: string;
+        }[];
     }>;
     /**
+     * Restart policy for cron schedules, run after loading from disk. A persisted nextRunAt in the
+     * past is kept, so a schedule missed while the app was closed fires once on the first poll (the
+     * same catch-up an interval schedule gets) and then jumps to its next occurrence; missed
+     * occurrences are not replayed. A nextRunAt that is missing, unparsable, or later than the next
+     * occurrence (the file was edited by hand) is reset to the next occurrence. An expression that
+     * no longer parses switches the schedule off with lastError instead of silently never firing.
+     * @returns {Array<{ id: string, message: string }>}
+     */
+    _reconcileCronSchedules(): Array<{
+        id: string;
+        message: string;
+    }>;
+    /**
+     * Switches a schedule off because it can no longer be timed, and records why.
+     * @param {Schedule} schedule
+     * @param {string} message
+     * @param {boolean} [persist]
+     */
+    _failSchedule(schedule: Schedule, message: string, persist?: boolean): void;
+    /**
      * Registers a new recurring schedule
-     * @param {{ id?: string, name: string, intervalMs?: number, cronExpr?: string | null, taskTemplate: ScheduleTaskTemplate, enabled?: boolean, autoRun?: boolean }} config
+     * @param {{ id?: string, name: string, intervalMs?: number, cronExpr?: string | null, timeZone?: string | null, taskTemplate: ScheduleTaskTemplate, enabled?: boolean, autoRun?: boolean }} config
      * @returns {import('../result').UnitResult<Schedule>}
      */
     addSchedule(config: {
@@ -91,6 +146,7 @@ export class RecurringScheduler {
         name: string;
         intervalMs?: number;
         cronExpr?: string | null;
+        timeZone?: string | null;
         taskTemplate: ScheduleTaskTemplate;
         enabled?: boolean;
         autoRun?: boolean;
@@ -107,7 +163,14 @@ export class RecurringScheduler {
         id: string;
         name: string;
         intervalMs: number;
+        /**
+         * - 5-field cron expression; when set it replaces intervalMs for timing
+         */
         cronExpr?: string | null | undefined;
+        /**
+         * - IANA zone the cron fields are read in; defaults to the machine's zone
+         */
+        timeZone?: string | null | undefined;
         taskTemplate: ScheduleTaskTemplate;
         enabled: boolean;
         autoRun: boolean;
@@ -115,6 +178,11 @@ export class RecurringScheduler {
         createdAt: string;
         lastRunAt?: string | null | undefined;
         nextRunAt: string;
+        /**
+         * - Why the schedule was switched off (invalid cronExpr), if it was
+         */
+        lastError?: string | null | undefined;
+        lastErrorAt?: string | null | undefined;
     }[];
     /**
      * Gets a specific schedule
@@ -131,7 +199,7 @@ export class RecurringScheduler {
      * @param {string} id
      * @param {boolean} [enabled] - Omit to flip the current state
      */
-    toggleSchedule(id: string, enabled?: boolean): import("../result").UnitSuccess<Schedule> | import("../result").UnitFailure<"TASK_SCHEDULE_NOT_FOUND_011">;
+    toggleSchedule(id: string, enabled?: boolean): import("../result").UnitFailure<string> | import("../result").UnitSuccess<Schedule>;
     /**
      * Triggers a schedule immediately
      * @param {string} id
@@ -167,7 +235,8 @@ export class RecurringScheduler {
  * @property {string} id
  * @property {string} name
  * @property {number} intervalMs
- * @property {string | null} [cronExpr]
+ * @property {string | null} [cronExpr] - 5-field cron expression; when set it replaces intervalMs for timing
+ * @property {string | null} [timeZone] - IANA zone the cron fields are read in; defaults to the machine's zone
  * @property {ScheduleTaskTemplate} taskTemplate
  * @property {boolean} enabled
  * @property {boolean} autoRun
@@ -175,6 +244,8 @@ export class RecurringScheduler {
  * @property {string} createdAt
  * @property {string | null} [lastRunAt]
  * @property {string} nextRunAt
+ * @property {string | null} [lastError] - Why the schedule was switched off (invalid cronExpr), if it was
+ * @property {string | null} [lastErrorAt]
  */
 /** @type {Schedule[]} */
 export const DEFAULT_PRESET_SCHEDULES: Schedule[];
