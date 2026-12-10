@@ -343,6 +343,18 @@
     function $(id) {
       return document.getElementById(id);
     }
+    /**
+     * How often a routine runs: its cron expression (and time zone) when it has one, otherwise
+     * its interval. A cron routine's intervalMs is only a fallback and never its real timing.
+     */
+    function routineTiming(r) {
+      if (r.cronExpr) return 'cron ' + r.cronExpr + (r.timeZone ? '（' + r.timeZone + '）' : '');
+      var minutes = Math.round((r.intervalMs || 300000) / 60000);
+      return (
+        '每 ' + (minutes >= 60 && minutes % 60 === 0 ? minutes / 60 + ' 小時' : minutes + ' 分鐘')
+      );
+    }
+
     function el(tag, props, children) {
       var node = document.createElement(tag);
       Object.keys(props || {}).forEach(function (key) {
@@ -549,9 +561,9 @@
                 text:
                   (r.enabled ? '● ' : '○ ') +
                   r.label +
-                  ' · 每 ' +
-                  Math.round(r.intervalMs / 60000) +
-                  ' 分鐘 · 已執行 ' +
+                  ' · ' +
+                  routineTiming(r) +
+                  ' · 已執行 ' +
                   r.runCount +
                   ' 次',
               });
