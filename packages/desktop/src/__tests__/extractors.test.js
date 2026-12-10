@@ -140,6 +140,28 @@ test('Extractors: Grok reads the reply body, not the header of its message bubbl
   assert.strictEqual(dom.window.eval(script).text, '真正的回覆');
 });
 
+test('Extractors: Grok reads the reply when the markdown class is gone and the footer matches "response"', () => {
+  const { JSDOM } = require('jsdom');
+  // Live grok.com markup (2026-12-10): header, trace slot, one unnamed content div, empty footer.
+  const bubble = (/** @type {string} */ body) =>
+    '<div data-testid="assistant-message"><h2>Grok</h2>' +
+    '<div data-testid="conversation-trace-slot"></div>' +
+    '<div><div><div class="sd:space-y-4"><p>' +
+    body +
+    '</p></div></div></div>' +
+    '<section><div data-testid="response-footer-actions"></div></section></div>';
+  const dom = new JSDOM(
+    '<!doctype html><body>' + bubble('舊回覆') + bubble('NC-grok-1-abc123') + '</body>',
+    {
+      runScripts: 'outside-only',
+    },
+  );
+  const result = dom.window.eval(PLATFORM_EXTRACTORS.grok.getLatestResponse());
+
+  assert.strictEqual(result.text, 'NC-grok-1-abc123');
+  assert.strictEqual(result.count, 2);
+});
+
 test('Extractors: Perplexity drops inline citation chips from the reply', () => {
   const { JSDOM } = require('jsdom');
   // Live perplexity.ai markup (2026-10-14): each source is an inline chip "<site> +N".

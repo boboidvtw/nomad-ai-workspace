@@ -254,6 +254,10 @@ ${READ_TEXT_SOURCE}${baselineSource(options)}${promptsSource('[data-testid="user
         const selectors = [
           // The bubble around it holds the "Grok" header and the run time, not the reply.
           '[data-testid="assistant-message"] .response-content-markdown',
+          // grok.com (2026-12): the reply sits in the one direct child without a data-testid, next to
+          // the "Grok" header, the trace slot and the footer. "response" now only matches the
+          // empty footer actions, so the capture read an empty reply and timed out.
+          '[data-testid="assistant-message"] > div:not([data-testid])',
           'div[data-testid*="response"]',
           '.message-bubble:not(:has(textarea))',
           'div[class*="response"]',
