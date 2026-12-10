@@ -5,7 +5,7 @@ const { BLOCKED_MANIFESTS, buildStateSnapshotScript, detectBlocked } = require('
 
 describe('Bots - blocked-state manifests', () => {
   it('ships a manifest for every webview platform', () => {
-    for (const platform of ['claude', 'chatgpt', 'gemini', 'grok']) {
+    for (const platform of ['claude', 'chatgpt', 'gemini', 'grok', 'copilot', 'perplexity']) {
       assert.ok(BLOCKED_MANIFESTS[platform].rules.length > 0, platform);
     }
   });

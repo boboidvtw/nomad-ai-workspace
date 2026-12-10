@@ -8,6 +8,7 @@
 
 ### 🐛 修正 (Fixed)
 
+- **Copilot 與 Perplexity 沒有 blocked 偵測規則**：這兩個平台在 `state-manifests.js` 裡完全沒有規則，Copilot 登出時頁面會跳到 `login.microsoftonline.com`（2026-12-10 實機看到），Bot 卻不會變成「需要你」。現在 Copilot 有登出（Microsoft 登入頁網址）、用量上限、限流三條規則，Perplexity 有用量上限、限流兩條。文字規則一樣只看 alert／dialog／banner／status 區塊，回覆內容提到「rate limit」不會誤判。另外新增頁面 fixture 測試：用 jsdom 跑真正的頁面快照腳本，涵蓋六個平台的用量上限與限流通知，以及回覆內文不誤判。
 - **排程的 `cronExpr` 存了卻從來不會執行**：`RecurringScheduler` 只看 `intervalMs`，用 cron 表達式建立的排程只會每 5 分鐘（預設間隔）跑一次，行事曆的「預計」也完全忽略它。現在有 `cronExpr` 就依它的時間執行（5 欄位 cron 與 `@daily` 等縮寫；`timeZone` 填 IANA 時區，不填用這台電腦的時區，跨夏令時間也正確），每次執行後算出下一次並先寫入磁碟，重開 Studio 不會重複觸發；關機期間錯過的只補跑一次再等下個時間點，不會一次補好幾輪。表達式寫錯、時區不存在或像 `0 0 31 2 *` 這種永遠不會發生的日期，建立時直接回 400 並說明原因；已存檔但解析失敗的排程會被停用並記下 `lastError`。排程行事曆的預計時間改用同一套 cron 解析，預測和實際執行一致。
 - **Evolver 沙盒閘門在 Studio 裡讀不到測試結果**：「執行沙盒測試」只認 `node --test` spec 格式的 `ℹ tests` 摘要，但 Electron 45 內建的 Node 22 在沒有終端機時預設輸出 TAP 格式（`# tests`），結果總是顯示「no test summary found」並判定失敗。現在兩種格式都能讀。
 

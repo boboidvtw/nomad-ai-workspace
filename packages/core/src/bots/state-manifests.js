@@ -134,6 +134,46 @@ const BLOCKED_MANIFESTS = Object.freeze({
       },
     ],
   },
+  copilot: {
+    rules: [
+      {
+        // Seen live on 2026-12-10: a signed-out Copilot view lands on the Microsoft sign-in page.
+        id: 'signed-out',
+        type: 'url',
+        pattern:
+          '^https://(login\\.microsoftonline\\.com|login\\.live\\.com|login\\.microsoft\\.com)/',
+        reason: 'Signed out of Microsoft 365 Copilot; sign in again',
+      },
+      {
+        id: 'usage-limit',
+        type: 'text',
+        pattern: '(reached|hit) (your|the) (daily |chat |conversation )?limit',
+        reason: 'Copilot usage limit reached',
+      },
+      {
+        id: 'rate-limit',
+        type: 'text',
+        pattern: 'too many requests|rate limit',
+        reason: 'Copilot is rate limiting requests',
+      },
+    ],
+  },
+  perplexity: {
+    rules: [
+      {
+        id: 'usage-limit',
+        type: 'text',
+        pattern: '(reached|hit) (your|the) (daily )?(limit|quota)',
+        reason: 'Perplexity usage limit reached',
+      },
+      {
+        id: 'rate-limit',
+        type: 'text',
+        pattern: 'too many requests|rate limit',
+        reason: 'Perplexity is rate limiting requests',
+      },
+    ],
+  },
 });
 
 /**
