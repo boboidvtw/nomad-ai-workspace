@@ -44,6 +44,7 @@ const { createRenderHolds } = require('./src/render-holds');
 const { applyViewStacking } = require('./src/view-stacking');
 const { LocalSyncBridge } = require('./src/bridge');
 const { createStudioBots } = require('./src/studio-bots');
+const { claimSingleInstance } = require('./src/single-instance');
 const { windowBackgroundFor, firstPaintQuery } = require('./src/window-theme');
 const {
   dashboardUrl,
@@ -1269,4 +1270,10 @@ app.on('activate', () => {
   }
 });
 
-app.whenReady().then(createMainWindow);
+const isPrimaryInstance = claimSingleInstance(app, () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
+if (isPrimaryInstance) app.whenReady().then(createMainWindow);
