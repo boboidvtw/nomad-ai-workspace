@@ -492,3 +492,77 @@ test('a prompt dropped twice fails as not delivered instead of timing out', asyn
   assert.match(res.message, /dropped the prompt/);
   assert.deepStrictEqual(h.order, ['read', 'inject', 'read', 'inject']);
 });
+
+test('webview-task-runner: newChat opens fresh chat and uploadFiles attaches before inject', async () => {
+  /** @type {string[]} */
+  const events = [];
+  const runner = createWebviewTaskRunner({
+    openChat: async (platform, url) => {
+      events.push(`open:${platform}:${String(url)}`);
+      return { ok: true };
+    },
+    uploadFiles: async (platform, files) => {
+      events.push(`upload:${platform}:${files.join(',')}`);
+      return { ok: true };
+    },
+    readReply: async () => {
+      events.push('read');
+      return { text: '', count: 0, countOf: 'replies' };
+    },
+    inject: async (platform) => {
+      events.push(`inject:${platform}`);
+      return { [platform]: { ok: true } };
+    },
+    awaitSettled: async () => ({ settled: true, text: 'ocr result' }),
+    composerRetryMs: 1,
+    sleep: async () => {},
+  });
+
+  const res = await runner.run('gemini', 'Read this PDF', {
+    newChat: true,
+    files: ['/tmp/doc.pdf'],
+  });
+  assert.strictEqual(res.success, true);
+  assert.strictEqual(res.data.text, 'ocr result');
+  assert.deepStrictEqual(events, [
+    'open:gemini:null',
+    'upload:gemini:/tmp/doc.pdf',
+    'read',
+    'inject:gemini',
+  ]);
+});
+
+test('webview-task-runner: fails cleanly when openChat(newChat) or uploadFiles fails', async () => {
+  const failOpen = createWebviewTaskRunner({
+    openChat: async () => ({ ok: false, error: 'tab crashed' }),
+    inject: async () => {
+      throw new Error('should not inject');
+    },
+    awaitSettled: async () => ({ settled: true, text: '' }),
+  });
+  const openRes = await failOpen.run('gemini', 'hi', { newChat: true });
+  assert.strictEqual(openRes.success, false);
+  assert.strictEqual(openRes.errorCode, 'BOT_INJECT_FAILED_006');
+  assert.match(openRes.message, /tab crashed/);
+
+  const noUploader = createWebviewTaskRunner({
+    inject: async () => ({ gemini: { ok: true } }),
+    awaitSettled: async () => ({ settled: true, text: '' }),
+  });
+  const noUpRes = await noUploader.run('gemini', 'hi', { files: ['/tmp/a.png'] });
+  assert.strictEqual(noUpRes.success, false);
+  assert.strictEqual(noUpRes.errorCode, 'BOT_INJECT_FAILED_006');
+  assert.match(noUpRes.message, /not configured/);
+
+  const failUpload = createWebviewTaskRunner({
+    uploadFiles: async () => ({ ok: false, error: 'input missing' }),
+    inject: async () => {
+      throw new Error('should not inject');
+    },
+    awaitSettled: async () => ({ settled: true, text: '' }),
+  });
+  const upRes = await failUpload.run('gemini', 'hi', { files: ['/tmp/a.png'] });
+  assert.strictEqual(upRes.success, false);
+  assert.strictEqual(upRes.errorCode, 'BOT_INJECT_FAILED_006');
+  assert.match(upRes.message, /input missing/);
+});

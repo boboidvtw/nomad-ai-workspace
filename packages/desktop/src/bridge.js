@@ -54,7 +54,8 @@ class LocalSyncBridge {
    * @param {string} [options.host='127.0.0.1'] - Bind address
    * @param {Function} [options.getStatus] - Callback returning app status
    * @param {(req: { prompt: string, targets: string[] }) => Promise<unknown>} [options.onDispatchPrompt] - Callback for prompt injection
-   * @param {(platform: string, prompt: string, context: { agent: any, task: any }) => Promise<unknown>} [options.runWebviewTask] - Runs a task prompt in a webview and resolves with the settled reply (Result); preferred over onDispatchPrompt for tasks
+   * @param {(platform: string, prompt: string, context: { agent?: any, task?: any, files?: string[], newChat?: boolean }) => Promise<unknown>} [options.runWebviewTask] - Runs a task prompt in a webview and resolves with the settled reply (Result); preferred over onDispatchPrompt for tasks
+   * @param {(req: { platform: string, prompt: string, files?: string[], newChat?: boolean }) => Promise<any>} [options.onAskWebview] - Sends a prompt (and optional local files) to a platform webview and waits for the settled response text
    * @param {Function} [options.onSetLayout] - Callback for layout changes
    * @param {Function} [options.onSetZoom] - Callback for zoom adjustments
    * @param {Function} [options.onToggleWindow] - Callback for window summon/hide
@@ -81,6 +82,8 @@ class LocalSyncBridge {
     this.authToken = resolveAuthToken(options.authToken);
     this.getStatus = options.getStatus || (() => ({ status: 'ready' }));
     this.onDispatchPrompt = options.onDispatchPrompt || (async () => ({ dispatched: true }));
+    this.runWebviewTask = options.runWebviewTask || null;
+    this.onAskWebview = options.onAskWebview || null;
     this.onSetLayout = options.onSetLayout || (() => ({}));
     this.onSetZoom = options.onSetZoom || (() => ({}));
     this.onToggleWindow = options.onToggleWindow || (() => ({}));
@@ -538,6 +541,99 @@ class LocalSyncBridge {
             dispatched: true,
             targets,
             result: dispatchResult,
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
+
+      // 3b. Synchronous Ask & File Upload (Wait for settled response text)
+      if (pathname === '/api/ask' && req.method === 'POST') {
+        const body = await this.readJsonBody(req);
+        if (!body.prompt || typeof body.prompt !== 'string' || !body.prompt.trim()) {
+          return this.sendJson(
+            res,
+            400,
+            err(ErrorCodes.BRIDGE_ASK_EMPTY_PROMPT_001, 'Field "prompt" must be a non-empty string.'),
+          );
+        }
+        const platform =
+          typeof body.platform === 'string' && body.platform.trim()
+            ? body.platform.trim().toLowerCase()
+            : 'gemini';
+        if (body.files !== undefined) {
+          if (
+            !Array.isArray(body.files) ||
+            body.files.some((/** @type {unknown} */ f) => typeof f !== 'string' || !f.trim())
+          ) {
+            return this.sendJson(
+              res,
+              400,
+              err(
+                ErrorCodes.BRIDGE_ASK_INVALID_FILES_002,
+                'Field "files" must be an array of non-empty local file paths.',
+              ),
+            );
+          }
+        }
+        const files = Array.isArray(body.files)
+          ? body.files.map((/** @type {string} */ f) => f.trim())
+          : [];
+        const newChat = Boolean(body.newChat);
+
+        const askHandler = this.onAskWebview;
+        const taskHandler = this.runWebviewTask;
+        const runner = askHandler
+          ? () => askHandler({ platform, prompt: body.prompt.trim(), files, newChat })
+          : taskHandler
+            ? () => taskHandler(platform, body.prompt.trim(), { files, newChat })
+            : null;
+
+        if (!runner) {
+          return this.sendJson(
+            res,
+            503,
+            err(ErrorCodes.BRIDGE_ASK_UNAVAILABLE_004, 'Webview ask runner is not initialized.'),
+          );
+        }
+
+        const result = await Promise.resolve(runner());
+        if (!result || !result.success) {
+          const code = result?.errorCode || ErrorCodes.BRIDGE_ASK_FAILED_005;
+          const status =
+            code === ErrorCodes.BRIDGE_ASK_INVALID_FILES_002 ||
+            code === ErrorCodes.BRIDGE_ASK_UNKNOWN_PLATFORM_003
+              ? 400
+              : code === ErrorCodes.BRIDGE_ASK_UNAVAILABLE_004
+                ? 503
+                : 502;
+          return this.sendJson(
+            res,
+            status,
+            err(
+              code,
+              result?.message || `Failed to get response from ${platform}.`,
+              result?.details,
+            ),
+          );
+        }
+
+        const text = result.data?.text ?? '';
+        const filesUploaded = Array.isArray(result.data?.filesUploaded)
+          ? result.data.filesUploaded
+          : files;
+        this.broadcast('ask-completed', {
+          platform,
+          filesCount: filesUploaded.length,
+          textLength: text.length,
+          timestamp: new Date().toISOString(),
+        });
+
+        return this.sendJson(res, 200, {
+          success: true,
+          data: {
+            platform,
+            text,
+            filesUploaded,
             timestamp: new Date().toISOString(),
           },
         });

@@ -44,6 +44,7 @@ const { createRenderHolds } = require('./src/render-holds');
 const { applyViewStacking } = require('./src/view-stacking');
 const { LocalSyncBridge } = require('./src/bridge');
 const { createStudioBots } = require('./src/studio-bots');
+const { uploadFilesToWebview, validateFilePaths } = require('./src/file-uploader');
 const { claimSingleInstance } = require('./src/single-instance');
 const { windowBackgroundFor, firstPaintQuery } = require('./src/window-theme');
 const {
@@ -73,6 +74,8 @@ const {
   buildStateSnapshotScript,
   detectBlocked,
   EvolverWorkbench,
+  ErrorCodes,
+  err,
 } = require('@nomad/core');
 
 const localModelClient = new LocalModelClient();
@@ -185,10 +188,10 @@ function notifyBotBlocked(notice) {
  * @returns {Promise<{ ok: boolean, error?: string }>}
  */
 async function openPlatformChat(platform, url) {
-  ensurePlatformLoaded(platform);
   const item = views[platform];
   const target = url || NEW_CHAT_URLS[platform];
   if (!item || !target) return { ok: false, error: `No webview or chat URL for ${platform}` };
+  item.isLoaded = true;
   try {
     await item.view.webContents.loadURL(target);
   } catch (e) {
@@ -546,6 +549,12 @@ async function createMainWindow() {
     },
     openChat: openPlatformChat,
     currentUrl: async (platform) => views[platform]?.view.webContents.getURL() || null,
+    uploadFiles: async (platform, files) => {
+      ensurePlatformLoaded(platform);
+      const item = views[platform];
+      if (!item) return { ok: false, error: `Platform view unavailable: ${platform}` };
+      return uploadFilesToWebview(item.view.webContents, platform, files);
+    },
     checkBlocked: async (platform) =>
       orchestrator?.checkBlocked ? orchestrator.checkBlocked(platform) : { blocked: false },
     notify: notifyBotBlocked,
@@ -574,6 +583,55 @@ async function createMainWindow() {
       isDrawerOpen,
     }),
     runWebviewTask: studioBots.runTask,
+    onAskWebview: async ({ platform, prompt, files = [], newChat = false }) => {
+      /** @type {string[]} */
+      let validatedFiles = [];
+      if (files.length > 0) {
+        const check = validateFilePaths(files);
+        if (!check.ok) {
+          return err(ErrorCodes.BRIDGE_ASK_INVALID_FILES_002, check.error);
+        }
+        validatedFiles = check.files;
+      }
+      if (platform === 'local') {
+        if (validatedFiles.length > 0) {
+          return err(
+            ErrorCodes.BRIDGE_ASK_INVALID_FILES_002,
+            'Local model does not support binary file uploads; use gemini, claude, chatgpt, or grok for PDF/image recognition.',
+          );
+        }
+        const chatRes = await localModelClient.chatCompletion({
+          prompt,
+          messages: [{ role: 'user', content: prompt }],
+        });
+        if (!chatRes?.success) return chatRes;
+        return { success: true, data: { text: chatRes.data?.content || '', filesUploaded: [] } };
+      }
+      if (!ALL_PLATFORMS.includes(platform) || !PLATFORM_INJECTORS[platform]) {
+        return err(
+          ErrorCodes.BRIDGE_ASK_UNKNOWN_PLATFORM_003,
+          `Unsupported platform "${platform}". Supported: ${[...ALL_PLATFORMS, 'local'].join(', ')}`,
+        );
+      }
+      ensurePlatformLoaded(platform);
+      if (!studioBots) {
+        return err(ErrorCodes.BRIDGE_ASK_UNAVAILABLE_004, 'Studio bots runner is not initialized.');
+      }
+      const res = await studioBots.runWebviewTask(platform, prompt, {
+        files: validatedFiles,
+        newChat,
+      });
+      if (res?.success) {
+        return {
+          success: true,
+          data: {
+            ...res.data,
+            filesUploaded: validatedFiles,
+          },
+        };
+      }
+      return res;
+    },
     onDispatchPrompt: async ({ prompt, targets }) => {
       const results = await dispatchUntilComposerReady(
         (pending) => dispatchPromptToTargets(prompt, pending),

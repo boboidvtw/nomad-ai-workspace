@@ -349,3 +349,79 @@ test('Bridge: Rejects missing tokens and foreign origins', async () => {
     await bridge.stop();
   }
 });
+
+test('Bridge: POST /api/ask validates inputs, handles unavailable/failed runners, and falls back to runWebviewTask', async () => {
+  const unavailableBridge = new LocalSyncBridge({ port: 19889 });
+  const { url: unavailUrl } = await unavailableBridge.start();
+
+  try {
+    const emptyPrompt = await fetch(`${unavailUrl}/api/ask`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '   ' }),
+    });
+    assert.strictEqual(emptyPrompt.status, 400);
+    const emptyJson = await emptyPrompt.json();
+    assert.strictEqual(emptyJson.errorCode, 'BRIDGE_ASK_EMPTY_PROMPT_001');
+
+    const badFiles = await fetch(`${unavailUrl}/api/ask`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'hi', files: [''] }),
+    });
+    assert.strictEqual(badFiles.status, 400);
+    const badFilesJson = await badFiles.json();
+    assert.strictEqual(badFilesJson.errorCode, 'BRIDGE_ASK_INVALID_FILES_002');
+
+    const unavail = await fetch(`${unavailUrl}/api/ask`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'hi' }),
+    });
+    assert.strictEqual(unavail.status, 503);
+    const unavailJson = await unavail.json();
+    assert.strictEqual(unavailJson.errorCode, 'BRIDGE_ASK_UNAVAILABLE_004');
+  } finally {
+    await unavailableBridge.stop();
+  }
+
+  /** @type {any} */
+  let fallbackArgs = null;
+  const fallbackBridge = new LocalSyncBridge({
+    port: 19890,
+    runWebviewTask: async (platform, prompt, context) => {
+      fallbackArgs = { platform, prompt, context };
+      if (prompt === 'fail') {
+        return { success: false, errorCode: 'BRIDGE_ASK_FAILED_005', message: 'boom' };
+      }
+      return { success: true, data: { text: 'fallback reply' } };
+    },
+  });
+  const { url: fbUrl } = await fallbackBridge.start();
+
+  try {
+    const okRes = await fetch(`${fbUrl}/api/ask`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'hello', newChat: true }),
+    });
+    assert.strictEqual(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.strictEqual(okJson.data.platform, 'gemini');
+    assert.strictEqual(okJson.data.text, 'fallback reply');
+    assert.deepStrictEqual(fallbackArgs, {
+      platform: 'gemini',
+      prompt: 'hello',
+      context: { files: [], newChat: true },
+    });
+
+    const failRes = await fetch(`${fbUrl}/api/ask`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ platform: 'claude', prompt: 'fail' }),
+    });
+    assert.strictEqual(failRes.status, 502);
+  } finally {
+    await fallbackBridge.stop();
+  }
+});

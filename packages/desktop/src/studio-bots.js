@@ -29,6 +29,7 @@ const TASK_REPLY_TIMEOUT_MS = 180000;
  * @property {(platform: string) => Promise<ReplySnapshot>} [readReply]
  * @property {(platform: string, url: string | null) => Promise<{ ok: boolean, error?: string }>} openChat
  * @property {(platform: string) => Promise<string | null>} currentUrl
+ * @property {(platform: string, files: string[]) => Promise<{ ok: boolean, error?: string }>} [uploadFiles]
  * @property {(platform: string) => Promise<{ blocked: boolean, reason?: string }>} [checkBlocked]
  * @property {(notice: any) => void} notify
  * @property {{ chatCompletion: (req: any) => Promise<any> }} [localModelClient]
@@ -60,8 +61,9 @@ function createStudioBots(deps) {
     readReply: deps.readReply,
     awaitSettled: (platform, { previous }) =>
       deps.awaitSettled(platform, { maxWaitMs: TASK_REPLY_TIMEOUT_MS, previous }),
-    openChat: enabled ? deps.openChat : undefined,
+    openChat: deps.openChat,
     currentUrl: enabled ? deps.currentUrl : undefined,
+    uploadFiles: deps.uploadFiles,
     checkBlocked: deps.checkBlocked,
     notify: deps.notify,
   });

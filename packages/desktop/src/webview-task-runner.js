@@ -39,6 +39,8 @@ const DEFAULT_COMPOSER_RETRY_MS = 1500;
  * @property {(platform: string, url: string | null) => Promise<{ ok: boolean, error?: string }>} [openChat]
  *   Loads `url`, or a new conversation when null, and resolves once the page is ready.
  * @property {(platform: string) => Promise<string | null>} [currentUrl]
+ * @property {(platform: string, files: string[]) => Promise<{ ok: boolean, error?: string }>} [uploadFiles]
+ *   Attaches local files into the platform webview before injecting the prompt.
  * @property {(platform: string) => Promise<{ blocked: boolean, reason?: string }>} [checkBlocked]
  *   Looks at the page when a send fails: a signed-out or rate-limited page has no input box, and
  *   that is "needs you", not a broken send.
@@ -53,7 +55,7 @@ const DEFAULT_COMPOSER_RETRY_MS = 1500;
  * @typedef {{ botId: string | null, botName: string | null, platform: string, reason: string }} BlockedNotice
  * @typedef {{ onBlocked?: (reason: string) => void, onUnblocked?: () => void }} WaitHooks
  *
- * @typedef {{ agent?: { id: string } | null, task?: { id: string, title?: string } | null }} RunContext
+ * @typedef {{ agent?: { id: string } | null, task?: { id: string, title?: string } | null, files?: string[], newChat?: boolean }} RunContext
  */
 
 /**
@@ -149,12 +151,13 @@ function createWebviewTaskRunner(deps) {
    * @param {string} platform
    * @param {string} prompt
    * @param {WaitHooks} [hooks]
+   * @param {string[]} [files]
    */
-  async function injectAndWait(platform, prompt, hooks = {}) {
-    const first = await sendAndWait(platform, prompt, hooks);
+  async function injectAndWait(platform, prompt, hooks = {}, files) {
+    const first = await sendAndWait(platform, prompt, hooks, files);
     // A prompt the page dropped never reached the platform, so sending it again cannot repeat it.
     const dropped = !first.success && /** @type {any} */ (first.details)?.dropped;
-    return dropped ? sendAndWait(platform, prompt, hooks) : first;
+    return dropped ? sendAndWait(platform, prompt, hooks, files) : first;
   }
 
   /**
@@ -192,8 +195,9 @@ function createWebviewTaskRunner(deps) {
    * @param {string} platform
    * @param {string} prompt
    * @param {WaitHooks} hooks
+   * @param {string[]} [files]
    */
-  async function sendAndWait(platform, prompt, hooks) {
+  async function sendAndWait(platform, prompt, hooks, files) {
     /** @type {WaitHooks} */
     const waitHooks = {
       onBlocked: (reason) => {
@@ -201,6 +205,22 @@ function createWebviewTaskRunner(deps) {
       },
       ...hooks,
     };
+    if (Array.isArray(files) && files.length > 0) {
+      if (!deps.uploadFiles) {
+        return err(
+          ErrorCodes.BOT_INJECT_FAILED_006,
+          `File upload is not configured for ${platform}`,
+        );
+      }
+      const uploaded = await deps.uploadFiles(platform, files);
+      if (!uploaded?.ok) {
+        return injectFailure(
+          platform,
+          uploaded?.error || 'file upload failed',
+          waitHooks,
+        );
+      }
+    }
     const previous = deps.readReply
       ? await deps.readReply(platform)
       : { text: '', count: null, countOf: null };
@@ -229,15 +249,16 @@ function createWebviewTaskRunner(deps) {
    * Opens the bot's conversation. Returns whether the persona must be sent (a new chat).
    * @param {import('@nomad/core').Bot} bot
    * @param {string} platform
+   * @param {{ newChat?: boolean }} [options]
    * @returns {Promise<import('@nomad/core').UnitResult<{ freshChat: boolean }>>}
    */
-  async function openBotChat(bot, platform) {
+  async function openBotChat(bot, platform, options = {}) {
     const roster = /** @type {import('@nomad/core').BotRoster} */ (deps.roster);
     const openChat = /** @type {NonNullable<WebviewTaskRunnerDeps['openChat']>} */ (deps.openChat);
     const currentUrl = /** @type {NonNullable<WebviewTaskRunnerDeps['currentUrl']>} */ (
       deps.currentUrl
     );
-    const boundUrl = bot.canonicalChat?.url || null;
+    const boundUrl = options.newChat ? null : bot.canonicalChat?.url || null;
 
     if (boundUrl) {
       const opened = await openChat(platform, boundUrl);
@@ -276,7 +297,7 @@ function createWebviewTaskRunner(deps) {
     if (boundElsewhere) return injectAndWait(platform, prompt);
 
     roster.setBotState(bot.id, BOT_STATE.WORKING);
-    const chat = await openBotChat(bot, platform);
+    const chat = await openBotChat(bot, platform, { newChat: context.newChat });
     if (!chat.success) {
       roster.setBotState(bot.id, BOT_STATE.UNKNOWN);
       return chat;
@@ -295,7 +316,7 @@ function createWebviewTaskRunner(deps) {
     const withPersona = (/** @type {boolean} */ fresh) =>
       fresh && bot.persona ? `${bot.persona}\n\n---\n\n${prompt}` : prompt;
     let freshChat = chat.data.freshChat;
-    let res = await injectAndWait(platform, withPersona(freshChat), hooks);
+    let res = await injectAndWait(platform, withPersona(freshChat), hooks, context.files);
 
     // A conversation the account can no longer see can keep its URL (Grok does), so the open
     // looked fine; a page with no input box is that case, and a new chat is the way out.
@@ -316,7 +337,7 @@ function createWebviewTaskRunner(deps) {
         );
       }
       freshChat = true;
-      res = await injectAndWait(platform, withPersona(true), hooks);
+      res = await injectAndWait(platform, withPersona(true), hooks, context.files);
     }
 
     if (freshChat) {
@@ -351,11 +372,21 @@ function createWebviewTaskRunner(deps) {
      * @param {RunContext} [context]
      */
     run(platform, prompt, context = {}) {
-      return enqueue(platform, () =>
-        botAware && context.agent
-          ? runForBot(platform, prompt, context)
-          : injectAndWait(platform, prompt),
-      );
+      return enqueue(platform, async () => {
+        if (botAware && context.agent) {
+          return runForBot(platform, prompt, context);
+        }
+        if (context.newChat && deps.openChat) {
+          const opened = await deps.openChat(platform, null);
+          if (!opened?.ok) {
+            return err(
+              ErrorCodes.BOT_INJECT_FAILED_006,
+              `Could not open a new ${platform} chat: ${opened?.error || 'unknown error'}`,
+            );
+          }
+        }
+        return injectAndWait(platform, prompt, {}, context.files);
+      });
     },
   };
 }
